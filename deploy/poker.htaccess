@@ -9,8 +9,8 @@ RewriteBase /poker/
     Header set Expires "0"
   </FilesMatch>
 
-  # Use ETag revalidation for static art assets so updated avatars/cards appear immediately
-  <FilesMatch "\.(jpg|jpeg|png|webp|svg)$">
+  # Use ETag revalidation for static art & voice assets so updates appear immediately
+  <FilesMatch "\.(jpg|jpeg|png|webp|svg|mp3|ogg|wav)$">
     Header set Cache-Control "no-cache"
   </FilesMatch>
 

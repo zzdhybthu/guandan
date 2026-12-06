@@ -614,12 +614,14 @@ export const GameTable: React.FC<GameTableProps> = ({
         const next = plugin.applyMove(prev, move) as AnyGameState;
         const actorMeta = prev.players[move.seat];
 
-        // Audio & Anime VFX & Character Quotes
+        // Audio & Anime VFX & Classic 欢乐斗地主 Combo Callouts
         if (move.type === 'play') {
           const cards = move.cards ?? [];
           let isBomb = false;
           let isSF = false;
           let isFourKingsOrRocket = false;
+          let comboVoice: Parameters<typeof voicePack.play>[0] | null = null;
+          const wasBeating = prev.gameId !== 'bashifen' && prev.tableCombo !== null;
 
           if (prev.gameId === 'guandan') {
             const combo = (move.meta?.combo as GuandanCombo | undefined) ??
@@ -628,42 +630,75 @@ export const GameTable: React.FC<GameTableProps> = ({
               isFourKingsOrRocket = combo.type === 'four_kings';
               isSF = combo.type === 'straight_flush';
               isBomb = combo.type === 'bomb';
+              if (combo.type === 'straight') comboVoice = 'straight';
+              else if (combo.type === 'tube') comboVoice = 'double_straight';
+              else if (combo.type === 'full_house') comboVoice = 'triple_pair';
+              else if (combo.type === 'plate') comboVoice = 'airplane';
             }
           } else if (prev.gameId === 'doudizhu') {
             const combo = analyzeDdzCombo(cards);
             if (combo) {
               isFourKingsOrRocket = combo.type === 'rocket';
               isBomb = combo.type === 'bomb';
+              if (combo.type === 'straight') comboVoice = 'straight';
+              else if (combo.type === 'double_straight') comboVoice = 'double_straight';
+              else if (combo.type === 'triple_one') comboVoice = 'triple_one';
+              else if (combo.type === 'triple_pair') comboVoice = 'triple_pair';
+              else if (
+                combo.type === 'airplane' ||
+                combo.type === 'airplane_singles' ||
+                combo.type === 'airplane_pairs'
+              ) {
+                comboVoice = 'airplane';
+              } else if (combo.type === 'four_two_singles' || combo.type === 'four_two_pairs') {
+                comboVoice = 'four_two';
+              }
             }
           }
 
+          const remainingAfter = next.hands[move.seat]?.length ?? 99;
+
           if (isFourKingsOrRocket) {
             soundEngine.playBomb();
+            voicePack.play('rocket');
             incrementCareerCounter('bombsPlayed');
             triggerVfx(prev.gameId === 'guandan' ? '天王炸！' : '王炸！', 'crimson', `${actorMeta.name} 绝杀降临`);
             if (!actorMeta.isHuman) showQuote(move.seat, pickCharacterQuote(actorMeta.characterId, 'bomb'));
           } else if (isSF) {
             soundEngine.playChime();
+            voicePack.play('straight_flush');
             incrementCareerCounter('bombsPlayed');
             triggerVfx('同花顺！', 'violet', `${actorMeta.name} · ${move.label}`);
             if (!actorMeta.isHuman) showQuote(move.seat, pickCharacterQuote(actorMeta.characterId, 'bomb'));
           } else if (isBomb) {
             soundEngine.playBomb();
+            voicePack.play('bomb');
             incrementCareerCounter('bombsPlayed');
             triggerVfx('炸弹！', 'crimson', `${actorMeta.name} · ${move.label}`);
             if (!actorMeta.isHuman) showQuote(move.seat, pickCharacterQuote(actorMeta.characterId, 'bomb'));
           } else if (prev.gameId === 'bashifen' && move.meta?.isRuff) {
             soundEngine.playChime();
+            voicePack.play('beat');
             triggerVfx('主牌毙牌！', 'teal', `${actorMeta.name} · ${move.label}`);
             if (!actorMeta.isHuman) showQuote(move.seat, pickCharacterQuote(actorMeta.characterId, 'play'));
           } else {
             soundEngine.playCardSlap(cards.length);
+            if (remainingAfter === 1) {
+              voicePack.play('last_one');
+            } else if (remainingAfter === 2) {
+              voicePack.play('last_two');
+            } else if (comboVoice) {
+              voicePack.play(comboVoice);
+            } else if (wasBeating) {
+              voicePack.play('beat');
+            }
             if (!actorMeta.isHuman && Math.random() < 0.55) {
               showQuote(move.seat, pickCharacterQuote(actorMeta.characterId, 'play'));
             }
           }
         } else if (move.type === 'pass') {
           soundEngine.playPass();
+          voicePack.play('pass');
           if (!actorMeta.isHuman && Math.random() < 0.45) {
             showQuote(move.seat, pickCharacterQuote(actorMeta.characterId, 'pass'));
           }
@@ -722,7 +757,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               lastVoiceTurnRef.current[stats.seat] = state.turnCounter;
               const char = CHARACTERS[actor.characterId];
               showQuote(stats.seat, reaction.text);
-              voicePack.play(reaction.kind, reaction.speakText, actor.characterId);
+              voicePack.play(reaction.kind, reaction.speakText, actor.characterId, reaction.clipKey);
               if (isCappuccino) {
                 incrementCareerCounter('cappuccinoCount');
                 triggerVfx(
@@ -890,7 +925,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       const free = state.tableCombo === null;
       return {
         canPlay: false,
-        statusText: free ? '轮到你领出 · 自由选牌（不限时）' : `轮到你出牌 · 需压过：${state.tableCombo?.label}`,
+        statusText: free ? '轮到你领出' : `轮到你出牌 · 需压过：${state.tableCombo?.label}`,
         statusTone: 'info',
         interpretations: [],
       };
@@ -1790,7 +1825,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       type="button"
                       onClick={() => {
                         setEmoteMenuOpen(false);
-                        voicePack.play(em.kind, em.speak, 'player');
+                        voicePack.play(em.kind, em.speak, 'player', em.clipKey);
                         if (em.kind === 'cappuccino') {
                           triggerVfx('给阿姨倒一杯卡布奇诺！', 'cappuccino', '玩家高光时刻', {
                             name: '你',
