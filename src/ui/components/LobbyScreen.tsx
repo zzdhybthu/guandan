@@ -5,6 +5,7 @@ import { GAME_LIST } from '../../engine';
 import { CHARACTERS, formatDepthRounds, getDepthTitle, VISION_LABELS } from '../characters';
 import { assetUrl } from '../assetUrl';
 import { SalonEmblem } from './SalonEmblem';
+import { HintConfigControl } from './HintConfigControl';
 import {
   BookOpen,
   Brain,
@@ -442,6 +443,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <span>续局进贡 / 还贡 / 抗贡</span>
               </label>
             )}
+
+            <HintConfigControl
+              hintConfig={config.hintConfig ?? { depthN: 8, vision: 'none' }}
+              onChange={(patch) =>
+                onConfigChange({
+                  ...config,
+                  hintConfig: { ...(config.hintConfig ?? { depthN: 8, vision: 'none' }), ...patch },
+                })
+              }
+              placement="up"
+            />
           </div>
 
           <button

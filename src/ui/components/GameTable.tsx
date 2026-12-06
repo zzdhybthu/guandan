@@ -74,6 +74,7 @@ import { ComboOptionChip, HandDock, HandSlot } from './HandDock';
 import { SeatPanel } from './SeatPanel';
 import { CardCounterModal } from './CardCounterModal';
 import { VfxEvent, VfxOverlay } from './VfxOverlay';
+import { HintConfigControl } from './HintConfigControl';
 import {
   ArrowLeft,
   BookOpen,
@@ -1373,25 +1374,25 @@ export const GameTable: React.FC<GameTableProps> = ({
       <div className="fixed inset-0 bg-[#0b1020]/75 pointer-events-none" />
 
       {/* ===== TOP HUD BAR ===== */}
-      <header className="relative z-30 h-13 px-5 flex items-center justify-between border-b border-amber-300/20 bg-slate-950/70 backdrop-blur-md shrink-0">
+      <header className="relative z-30 h-13 px-4 flex items-center justify-between gap-2 border-b border-amber-300/20 bg-slate-950/70 backdrop-blur-md shrink-0">
         {/* Left: Back + Game Title + Scoreboard */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => {
               aiClient.cancelAll();
               onBackToLobby();
             }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-bold transition cursor-pointer"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             大厅
           </button>
 
-          <div className="flex items-center gap-2 px-3.5 py-1 rounded-xl bg-amber-400/15 border border-amber-300/40">
+          <div className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-400/15 border border-amber-300/40 whitespace-nowrap shrink-0">
             <span className="font-serif-jp font-black text-sm text-amber-200">{plugin.nameZh}</span>
             <span className="text-white/25">|</span>
-            <span className="text-xs text-amber-100/90 font-semibold">第 {state.roundNumber} 局</span>
+            <span className="text-xs text-amber-100/90 font-semibold">第{state.roundNumber}局</span>
           </div>
 
           {/* Game-specific Live Scoreboard Pill */}
@@ -1421,7 +1422,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           )}
 
           {state.gameId === 'doudizhu' && (
-            <div className="flex items-center gap-2.5 px-3 py-1 rounded-xl bg-slate-900/80 border border-white/15 text-xs">
+            <div className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-slate-900/80 border border-white/15 text-xs whitespace-nowrap shrink-0">
               <span className="text-amber-300 font-bold">
                 地主牌{' '}
                 {state.landlordCard.suit === 'joker'
@@ -1429,10 +1430,10 @@ export const GameTable: React.FC<GameTableProps> = ({
                   : `${SUIT_SYMBOLS[state.landlordCard.suit]}${RANK_LABELS[state.landlordCard.rank]}`}
               </span>
               <span className="text-white/20">|</span>
-              <span className="text-rose-300 font-black">倍数 ×{state.multiplier}</span>
+              <span className="text-rose-300 font-black">×{state.multiplier}</span>
               <span className="text-white/20">|</span>
               <div className="flex items-center gap-1">
-                <span className="text-slate-400 mr-0.5">8张底牌:</span>
+                <span className="text-slate-400">底牌:</span>
                 {state.bottomCardsRevealed ? (
                   state.bottomCards.map((c) => (
                     <span
@@ -1486,17 +1487,24 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
 
         {/* Right Utility Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           {state.gameId === 'bashifen' && state.lastCompletedTrick && (
             <button
               type="button"
               onClick={() => setShowLastTrick((v) => !v)}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
             >
               <History className="w-3.5 h-3.5 text-amber-300" />
               上一墩
             </button>
           )}
+
+          <HintConfigControl
+            hintConfig={hintConfig}
+            onChange={updateHintConfig}
+            placement="down"
+            compact
+          />
 
           <button
             type="button"
@@ -1505,7 +1513,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 c.open && c.tab === 'counter' ? { ...c, open: false } : { open: true, tab: 'counter' },
               )
             }
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
               counterModal.open && counterModal.tab === 'counter'
                 ? 'bg-amber-400/25 border-amber-300/65 text-amber-100'
                 : 'bg-white/8 hover:bg-white/15 border-white/15 text-slate-200'
@@ -1522,7 +1530,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 c.open && c.tab === 'telemetry' ? { ...c, open: false } : { open: true, tab: 'telemetry' },
               )
             }
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
               counterModal.open && counterModal.tab === 'telemetry'
                 ? 'bg-amber-400/25 border-amber-300/65 text-amber-100'
                 : 'bg-white/8 hover:bg-white/15 border-white/15 text-slate-200'
@@ -1535,7 +1543,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           <button
             type="button"
             onClick={onOpenGallery}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-pink-100 text-xs font-semibold cursor-pointer"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-pink-100 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
           >
             <Sparkles className="w-3.5 h-3.5 text-pink-300" />
             图鉴
@@ -1544,7 +1552,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           <button
             type="button"
             onClick={onOpenRules}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
           >
             <BookOpen className="w-3.5 h-3.5 text-amber-300" />
             规则
@@ -1554,7 +1562,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             type="button"
             onClick={() => startNewRound()}
             title="重新洗牌开局"
-            className="p-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 cursor-pointer"
+            className="p-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 cursor-pointer shrink-0"
           >
             <RefreshCw className="w-4 h-4" />
           </button>
@@ -1567,7 +1575,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               voicePack.setEnabled(next);
             }}
             title={voiceEnabled ? '关闭梗语音包' : '开启欢乐语音包'}
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+            className={`flex items-center gap-1 px-2 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
               voiceEnabled
                 ? 'bg-rose-500/18 border-rose-300/45 text-rose-100'
                 : 'bg-white/8 border-white/15 text-slate-400'
