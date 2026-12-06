@@ -50,7 +50,7 @@ export const CardCounterModal: React.FC<CardCounterModalProps> = ({
   const maxPerRank = (r: Rank) => (r >= 15 ? memory.deckCount : memory.deckCount * 4);
 
   return (
-    <div className="fixed top-16 right-4 z-50 w-[410px] max-h-[76vh] rounded-2xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed top-14 md:top-16 right-3 md:right-4 z-50 w-[min(410px,calc(100vw-24px))] max-h-[76dvh] rounded-2xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden">
       {/* Header Tabs */}
       <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-amber-300/20 bg-slate-950/60">
         <div className="flex items-center gap-1">

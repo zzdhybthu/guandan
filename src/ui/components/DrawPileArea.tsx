@@ -3,6 +3,7 @@ import { Card, RANK_LABELS, SUIT_NAMES_ZH, SUIT_SYMBOLS } from '../../engine/cor
 import { BashifenDeclaration } from '../../engine/games/bashifen/types';
 import { CardBack } from './CardBack';
 import { PlayingCard, PlayingCardBadges } from './PlayingCard';
+import { useViewport } from '../useViewport';
 import { FastForward, Hand, Pause, Sparkles, Wand2 } from 'lucide-react';
 
 interface DrawPileAreaProps {
@@ -52,11 +53,15 @@ export const DrawPileArea: React.FC<DrawPileAreaProps> = ({
   onDeclareTrump,
 }) => {
   const layers = Math.max(1, Math.min(7, Math.ceil(remainingInPile / 15)));
+  const vp = useViewport();
+  const compactDeck = vp.isMobile || vp.isCompactHeight;
+  const deckSize: 'sm' | 'md' | 'lg' = compactDeck ? 'sm' : 'lg';
+  const deckBoxClass = compactDeck ? 'w-[76px] h-[108px]' : 'w-[128px] h-[182px]';
 
   return (
-    <div className="relative flex flex-col items-center justify-center gap-2.5 z-20 select-none">
+    <div className="relative flex flex-col items-center justify-center gap-2 md:gap-2.5 z-20 select-none max-w-full">
       {/* Main Row: 3D Deck + Pending Drawn Card Pedestal */}
-      <div className="flex items-center gap-7">
+      <div className="flex items-center justify-center gap-3 md:gap-7 flex-wrap sm:flex-nowrap">
         {/* 3D Draw Pile */}
         <div className="flex flex-col items-center">
           <div
@@ -70,7 +75,7 @@ export const DrawPileArea: React.FC<DrawPileAreaProps> = ({
                 onStartDragDraw(e);
               }
             }}
-            className={`relative w-[128px] h-[182px] flex items-center justify-center ${
+            className={`relative ${deckBoxClass} flex items-center justify-center ${
               isHumanDrawTurn && !pendingDraw
                 ? 'cursor-grab active:cursor-grabbing group'
                 : pendingDraw
@@ -83,12 +88,12 @@ export const DrawPileArea: React.FC<DrawPileAreaProps> = ({
               <div
                 key={i}
                 style={{
-                  transform: `translate(${(layers - 1 - i) * 1.6}px, ${(layers - 1 - i) * 1.8}px)`,
+                  transform: `translate(${(layers - 1 - i) * 1.4}px, ${(layers - 1 - i) * 1.6}px)`,
                 }}
                 className="absolute inset-0 flex items-center justify-center"
               >
                 <CardBack
-                  size="lg"
+                  size={deckSize}
                   className={
                     i === layers - 1 && isHumanDrawTurn && !pendingDraw
                       ? 'ring-2 ring-amber-300/90 shadow-[0_0_28px_rgba(244,198,108,0.55)] group-hover:-translate-y-1.5 transition-transform duration-150'
@@ -117,9 +122,9 @@ export const DrawPileArea: React.FC<DrawPileAreaProps> = ({
 
         {/* Pending Drawn Card Staging Pedestal */}
         {pendingDraw && (
-          <div className="flex flex-col items-center gap-2 px-5 py-3 rounded-2xl salon-glass border-amber-300/55 shadow-[0_0_32px_rgba(244,198,108,0.28)]">
-            <div className="text-[11px] font-bold tracking-wider text-amber-300 flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5" />
+          <div className="flex flex-col items-center gap-1.5 md:gap-2 px-3 py-2 md:px-5 md:py-3 rounded-2xl salon-glass border-amber-300/55 shadow-[0_0_32px_rgba(244,198,108,0.28)]">
+            <div className="text-[10px] md:text-[11px] font-bold tracking-wider text-amber-300 flex items-center gap-1">
+              <Sparkles className="w-3 h-3 md:w-3.5 md:h-3.5" />
               新牌已翻开
             </div>
 
@@ -131,28 +136,28 @@ export const DrawPileArea: React.FC<DrawPileAreaProps> = ({
             >
               <PlayingCard
                 card={pendingDraw}
-                size="lg"
+                size={deckSize}
                 badges={pendingBadges}
                 className="animate-draw-flip ring-2 ring-amber-300/80 shadow-[0_12px_28px_rgba(244,198,108,0.35)]"
               />
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 md:gap-2">
               <button
                 type="button"
                 onClick={onPlacePendingAtCursor}
-                className="px-3 py-1 rounded-lg bg-amber-400/22 hover:bg-amber-400/35 border border-amber-300/50 text-amber-100 text-xs font-semibold transition cursor-pointer"
+                className="px-2.5 md:px-3 py-1 rounded-lg bg-amber-400/22 hover:bg-amber-400/35 border border-amber-300/50 text-amber-100 text-[11px] md:text-xs font-semibold transition cursor-pointer whitespace-nowrap"
                 title="插入当前选定位置（Enter / Space）"
               >
-                插入选位 (Enter)
+                插入
               </button>
               <button
                 type="button"
                 onClick={onPlacePendingSorted}
-                className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-slate-100 text-xs font-medium transition cursor-pointer"
+                className="px-2.5 md:px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-slate-100 text-[11px] md:text-xs font-medium transition cursor-pointer whitespace-nowrap"
                 title="按点数顺序自动插入（I / S）"
               >
-                顺位插入 (I)
+                顺位插入
               </button>
             </div>
           </div>

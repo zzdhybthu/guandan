@@ -76,30 +76,30 @@ export const ElementGalleryModal: React.FC<ElementGalleryModalProps> = ({ open, 
         if (detailRank !== null) setDetailRank(null);
         else onClose();
       }}
-      className="fixed inset-0 z-[75] bg-black/75 backdrop-blur-md flex items-center justify-center p-6"
+      className="fixed inset-0 z-[75] bg-black/75 backdrop-blur-md flex items-center justify-center p-3 md:p-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[1060px] max-h-[88vh] rounded-3xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[1060px] max-h-[90dvh] rounded-2xl md:rounded-3xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-amber-300/20 bg-slate-950/60">
-          <div className="flex items-center gap-2.5">
-            <Sparkles className="w-5 h-5 text-pink-300" />
-            <h2 className="font-serif-jp font-black text-lg text-amber-100 tracking-wider">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-3 md:py-4 border-b border-amber-300/20 bg-slate-950/60">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 md:w-5 md:h-5 text-pink-300" />
+            <h2 className="font-serif-jp font-black text-base md:text-lg text-amber-100 tracking-wider">
               元素图鉴（H ~ Si）
             </h2>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 md:gap-3">
             {/* Base + 4-Suit Variant Switcher */}
-            <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-slate-900/80 border border-white/10 text-xs">
+            <div className="flex items-center gap-0.5 md:gap-1 px-1.5 md:px-2 py-1 rounded-xl bg-slate-900/80 border border-white/10 text-[11px] md:text-xs overflow-x-auto max-w-[74vw] sm:max-w-none">
               {VARIANT_TABS.map((item) => (
                 <button
                   key={item.key}
                   type="button"
                   onClick={() => setVariant(item.key)}
-                  className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                  className={`px-2 md:px-2.5 py-1 rounded-lg font-bold transition cursor-pointer whitespace-nowrap ${
                     variant === item.key
                       ? 'bg-amber-400/25 text-amber-100 border border-amber-300/55'
                       : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -114,7 +114,7 @@ export const ElementGalleryModal: React.FC<ElementGalleryModalProps> = ({ open, 
               type="button"
               aria-label="关闭"
               onClick={onClose}
-              className="p-1.5 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer"
+              className="p-1.5 rounded-xl hover:bg-white/10 text-slate-300 cursor-pointer shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
@@ -122,7 +122,7 @@ export const ElementGalleryModal: React.FC<ElementGalleryModalProps> = ({ open, 
         </div>
 
         {/* Grid of all 15 Element Characters */}
-        <div className="p-5 overflow-y-auto grid grid-cols-3 md:grid-cols-5 gap-3.5">
+        <div className="p-3 md:p-5 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 md:gap-3.5">
           {ELEMENT_GALLERY_ORDER.map((rank) => {
             const el = ELEMENT_BY_RANK[rank];
             const isJoker = rank >= 15;
@@ -180,14 +180,14 @@ export const ElementGalleryModal: React.FC<ElementGalleryModalProps> = ({ open, 
             e.stopPropagation();
             setDetailRank(null);
           }}
-          className="fixed inset-0 z-[85] bg-black/82 backdrop-blur-lg flex items-center justify-center p-6"
+          className="fixed inset-0 z-[85] bg-black/82 backdrop-blur-lg flex items-center justify-center p-3 md:p-6"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-[820px] max-h-[88vh] rounded-3xl salon-glass border-amber-300/55 shadow-[0_24px_80px_rgba(0,0,0,0.7)] overflow-hidden grid grid-cols-1 md:grid-cols-[1.08fr_1fr]"
+            className="relative w-full max-w-[820px] max-h-[92dvh] overflow-y-auto md:overflow-hidden rounded-2xl md:rounded-3xl salon-glass border-amber-300/55 shadow-[0_24px_80px_rgba(0,0,0,0.7)] grid grid-cols-1 md:grid-cols-[1.08fr_1fr]"
           >
             {/* Left: Large High-Resolution Full-Body Character Stage with Symmetrical Prev/Next Controls */}
-            <div className="relative bg-[#fffdf8] flex items-center justify-center p-4 min-h-[440px] max-h-[84vh]">
+            <div className="relative bg-[#fffdf8] flex items-center justify-center p-3 md:p-4 min-h-[280px] md:min-h-[440px] max-h-[52dvh] md:max-h-[84vh]">
               <button
                 type="button"
                 aria-label="上一个角色"
@@ -208,7 +208,7 @@ export const ElementGalleryModal: React.FC<ElementGalleryModalProps> = ({ open, 
               <img
                 src={getElementCardImage(detailRank, detailIsJoker ? 'joker' : variant)}
                 alt={`${detailEl.symbol} ${detailEl.nameZh}`}
-                className="max-h-[76vh] w-auto object-contain select-none"
+                className="max-h-[46dvh] md:max-h-[76vh] w-auto object-contain select-none"
               />
               {!detailIsJoker && activeTab.tint && (
                 <div

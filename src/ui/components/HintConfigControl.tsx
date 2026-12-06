@@ -67,8 +67,10 @@ export const HintConfigControl: React.FC<HintConfigControlProps> = ({
 
       {open && (
         <div
-          className={`absolute z-50 w-[308px] rounded-2xl salon-glass border-amber-300/55 p-4 shadow-2xl space-y-3 text-left ${
-            placement === 'up' ? 'bottom-full left-0 mb-2.5' : 'top-full right-0 mt-2.5'
+          className={`fixed md:absolute z-50 w-[min(308px,calc(100vw-24px))] rounded-2xl salon-glass border-amber-300/55 p-4 shadow-2xl space-y-3 text-left ${
+            placement === 'up'
+              ? 'left-1/2 -translate-x-1/2 bottom-20 md:left-0 md:translate-x-0 md:bottom-full md:mb-2.5'
+              : 'left-1/2 -translate-x-1/2 top-14 md:left-auto md:right-0 md:translate-x-0 md:top-full md:mt-2.5'
           }`}
         >
           <div className="flex items-center justify-between text-xs">

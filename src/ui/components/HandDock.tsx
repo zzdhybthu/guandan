@@ -3,6 +3,7 @@ import { Card, HintConfig, VisionMode } from '../../engine/core/types';
 import { PlayingCard, PlayingCardBadges } from './PlayingCard';
 import { soundEngine } from '../../audio/soundEngine';
 import { getDepthTitle, VISION_LABELS } from '../characters';
+import { useViewport } from '../useViewport';
 import {
   ArrowUpDown,
   Brain,
@@ -144,19 +145,40 @@ export const HandDock: React.FC<HandDockProps> = ({
     }
   }, [slots.length, focusedSlotIdx]);
 
-  // Generous card size: 106x152px with adaptive desktop overlap step so 1..33 cards stay crisp & spacious!
-  const cardWidth = 106;
-  const slotStepPx = useMemo(() => {
-    const n = Math.max(1, slots.length);
-    if (n <= 10) return 72;
-    if (n <= 15) return 58;
-    if (n <= 20) return 46;
-    if (n <= 25) return 40;
-    if (n <= 28) return 37;
-    return 33; // Up to 33 cards (Landlord/Banker holding bottom cards) fits cleanly on 1280px+ desktop!
-  }, [slots.length]);
+  // Responsive card geometry:
+  // - Desktop (>=768px & tall): generous 106x152px ('md'), single row
+  // - Mobile landscape (short height): compact 72x104px ('sm'), single row fitting viewport width
+  // - Mobile portrait (<640px): compact 72x104px ('sm'), automatic 2-row layout when >12 slots!
+  const vp = useViewport();
+  const useCompactCard = vp.isMobile || vp.isCompactHeight;
+  const cardSize: 'sm' | 'md' = useCompactCard ? 'sm' : 'md';
+  const cardWidth = useCompactCard ? 72 : 106;
+  const cardHeight = useCompactCard ? 104 : 152;
+  const useTwoRows = vp.isPortraitPhone && slots.length > 12;
+  const row0Count = useTwoRows ? Math.ceil(slots.length / 2) : slots.length;
+  const row1Count = useTwoRows ? slots.length - row0Count : 0;
+  const maxRowSlots = Math.max(1, row0Count, row1Count);
 
-  const totalRailWidth = slots.length > 0 ? (slots.length - 1) * slotStepPx + cardWidth : cardWidth;
+  const slotStepPx = useMemo(() => {
+    if (!useCompactCard) {
+      const n = Math.max(1, slots.length);
+      if (n <= 10) return 72;
+      if (n <= 15) return 58;
+      if (n <= 20) return 46;
+      if (n <= 25) return 40;
+      if (n <= 28) return 37;
+      return 33;
+    }
+    const availW = Math.max(240, vp.width - 24);
+    if (maxRowSlots <= 1) return cardWidth;
+    const rawStep = Math.floor((availW - cardWidth) / (maxRowSlots - 1));
+    return Math.max(17, Math.min(48, rawStep));
+  }, [useCompactCard, slots.length, vp.width, maxRowSlots, cardWidth]);
+
+  const row0Width = row0Count > 0 ? (row0Count - 1) * slotStepPx + cardWidth : cardWidth;
+  const row1Width = row1Count > 0 ? (row1Count - 1) * slotStepPx + cardWidth : 0;
+  const totalRailWidth = Math.max(row0Width, row1Width);
+  const railHeightPx = useTwoRows ? cardHeight + 66 : vp.isCompactHeight ? cardHeight + 2 : cardHeight + 6;
 
   const computeInsertIndexFromClientX = useCallback(
     (clientX: number): number => {
@@ -603,7 +625,9 @@ export const HandDock: React.FC<HandDockProps> = ({
         }
       }}
       onPointerDown={() => setKeyboardActive(false)}
-      className="relative w-full flex flex-col items-center pb-2 pt-0.5 z-30 select-none"
+      className={`relative w-full flex flex-col items-center z-30 select-none ${
+        vp.isCompactHeight ? 'pb-0.5 pt-0' : 'pb-2 pt-0.5'
+      }`}
     >
       {/* Floating Drop-To-Play Banner when dragging cards upward onto the felt */}
       {drag?.active && drag.overPlayZone && (
@@ -616,7 +640,11 @@ export const HandDock: React.FC<HandDockProps> = ({
       )}
 
       {/* Action Bar Row */}
-      <div className="flex flex-wrap items-center justify-center gap-2.5 mb-1.5 min-h-[38px]">
+      <div
+        className={`flex flex-wrap items-center justify-center ${
+          vp.isCompactHeight ? 'gap-1.5 mb-0.5 min-h-[28px]' : 'gap-2.5 mb-1.5 min-h-[38px]'
+        }`}
+      >
         {selectionStatusText && (
           <div
             className={`px-3.5 py-1 rounded-full border text-xs font-bold tracking-wide flex items-center gap-1.5 transition-all ${statusToneClasses[selectionStatusTone]}`}
@@ -651,15 +679,15 @@ export const HandDock: React.FC<HandDockProps> = ({
         {specialActionBar}
 
         {phase === 'playing' && isHumanTurn && (
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center justify-center flex-wrap gap-1.5 md:gap-2.5">
             {canPass && (
               <button
                 type="button"
                 onClick={onPass}
-                className="flex items-center gap-1.5 px-5 py-1.5 rounded-xl bg-slate-800/85 hover:bg-slate-700/90 border border-slate-400/35 text-slate-100 text-sm font-bold shadow-lg active:scale-95 transition cursor-pointer"
+                className="flex items-center gap-1 md:gap-1.5 px-3 md:px-5 py-1.5 rounded-xl bg-slate-800/85 hover:bg-slate-700/90 border border-slate-400/35 text-slate-100 text-xs md:text-sm font-bold shadow-lg active:scale-95 transition cursor-pointer whitespace-nowrap"
               >
-                <SkipForward className="w-4 h-4" />
-                不出 (P)
+                <SkipForward className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                不出<span className="hidden md:inline"> (P)</span>
               </button>
             )}
 
@@ -669,21 +697,22 @@ export const HandDock: React.FC<HandDockProps> = ({
                 type="button"
                 disabled={hintLoading}
                 onClick={onHint}
-                className="flex items-center gap-1.5 pl-4 pr-3 py-1.5 rounded-l-xl bg-indigo-900/80 hover:bg-indigo-800/90 border border-indigo-300/40 border-r-0 text-indigo-100 text-sm font-bold shadow-lg active:scale-95 transition cursor-pointer disabled:opacity-75"
+                className="flex items-center gap-1 md:gap-1.5 pl-3 md:pl-4 pr-2.5 md:pr-3 py-1.5 rounded-l-xl bg-indigo-900/80 hover:bg-indigo-800/90 border border-indigo-300/40 border-r-0 text-indigo-100 text-xs md:text-sm font-bold shadow-lg active:scale-95 transition cursor-pointer disabled:opacity-75 whitespace-nowrap"
               >
                 {hintLoading ? (
-                  <Loader2 className="w-4 h-4 text-amber-300 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 md:w-4 md:h-4 text-amber-300 animate-spin" />
                 ) : (
-                  <Lightbulb className="w-4 h-4 text-amber-300" />
+                  <Lightbulb className="w-3.5 h-3.5 md:w-4 md:h-4 text-amber-300" />
                 )}
-                {hintLoading ? '推演中…' : '提示 (T)'}
+                {hintLoading ? '推演中…' : '提示'}
+                <span className="hidden md:inline">{hintLoading ? '' : ' (T)'}</span>
               </button>
               <button
                 type="button"
                 aria-label="调整提示推演强度"
                 title={`提示推演强度：N=${hintConfig.depthN} 步 · ${VISION_LABELS[hintConfig.vision].short}`}
                 onClick={() => setHintSettingsOpen((v) => !v)}
-                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-r-xl border text-xs font-black shadow-lg transition cursor-pointer ${
+                className={`flex items-center gap-1 px-2 md:px-2.5 py-1.5 rounded-r-xl border text-[11px] md:text-xs font-black shadow-lg transition cursor-pointer whitespace-nowrap ${
                   hintSettingsOpen
                     ? 'bg-amber-400/28 border-amber-300 text-amber-100'
                     : 'bg-indigo-950/90 hover:bg-indigo-800/90 border-indigo-300/40 text-amber-200/90'
@@ -696,7 +725,7 @@ export const HandDock: React.FC<HandDockProps> = ({
               {hintSettingsOpen && onUpdateHintConfig && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 w-[300px] rounded-2xl salon-glass border-amber-300/55 p-4 shadow-2xl space-y-3 z-50 text-left"
+                  className="fixed md:absolute left-1/2 -translate-x-1/2 bottom-24 md:bottom-full md:mb-2.5 w-[min(300px,calc(100vw-24px))] rounded-2xl salon-glass border-amber-300/55 p-4 shadow-2xl space-y-3 z-50 text-left"
                 >
                   <div className="flex items-center justify-between text-xs">
                     <span className="flex items-center gap-1.5 font-bold text-amber-100">
@@ -771,20 +800,20 @@ export const HandDock: React.FC<HandDockProps> = ({
               type="button"
               disabled={!canPlaySelected}
               onClick={onPlaySelected}
-              className={`flex items-center gap-1.5 px-7 py-1.5 rounded-xl text-sm font-black tracking-wider shadow-xl transition ${
+              className={`flex items-center gap-1 md:gap-1.5 px-5 md:px-7 py-1.5 rounded-xl text-xs md:text-sm font-black tracking-wider shadow-xl transition whitespace-nowrap ${
                 canPlaySelected
                   ? 'bg-gradient-to-r from-amber-400 via-amber-500 to-rose-500 hover:brightness-110 text-[#180d05] border border-amber-200/80 active:scale-95 cursor-pointer shadow-[0_6px_24px_rgba(245,158,11,0.45)]'
                   : 'bg-slate-800/55 border border-white/10 text-slate-500 cursor-not-allowed'
               }`}
             >
-              <Send className="w-4 h-4" />
-              出牌 (Enter)
+              <Send className="w-3.5 h-3.5 md:w-4 md:h-4" />
+              出牌<span className="hidden md:inline"> (Enter)</span>
             </button>
           </div>
         )}
       </div>
 
-      {/* Main Interactive Card Rail (Generous 106x152px cards!) */}
+      {/* Main Interactive Card Rail (106x152px desktop · 72x104px adaptive 1/2-row mobile!) */}
       <div
         onPointerMove={(e) => {
           if (pendingDraw && !drag) {
@@ -801,27 +830,29 @@ export const HandDock: React.FC<HandDockProps> = ({
             onInsertPendingAtSlot(idx);
           }
         }}
-        className={`relative flex items-end justify-center w-full px-6 pt-8 pb-1 min-h-[192px] ${
-          isWaitingManualPlacement ? 'cursor-copy' : ''
-        }`}
+        className={`relative flex items-end justify-center w-full px-2 md:px-6 ${
+          vp.isCompactHeight ? 'pt-2 pb-0' : useCompactCard ? 'pt-4 pb-1' : 'pt-8 pb-1 min-h-[192px]'
+        } ${isWaitingManualPlacement ? 'cursor-copy' : ''}`}
       >
         {slots.length === 0 ? (
           <div
-            className={`w-[360px] h-[152px] rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-1.5 transition ${
+            className={`w-[min(360px,calc(100vw-32px))] ${
+              useCompactCard ? 'h-[108px]' : 'h-[152px]'
+            } rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-1.5 transition px-4 text-center ${
               isWaitingManualPlacement
                 ? 'border-amber-300/85 bg-amber-400/15 text-amber-100 shadow-[0_0_24px_rgba(244,198,108,0.28)]'
                 : 'border-amber-200/25 bg-slate-950/35 text-amber-100/55'
             }`}
           >
-            <span className="text-sm font-bold">
-              {isWaitingManualPlacement ? '点击此处或按 Enter 放入第一张手牌' : '点击上方牌堆或按 Space 摸牌'}
+            <span className="text-xs md:text-sm font-bold">
+              {isWaitingManualPlacement ? '点击此处放入第一张手牌' : '点击上方牌堆摸牌'}
             </span>
           </div>
         ) : (
           <div
             ref={railRef}
-            style={{ width: `${totalRailWidth}px`, height: '158px' }}
-            className="relative flex items-end"
+            style={{ width: `${totalRailWidth}px`, height: `${railHeightPx}px` }}
+            className="relative flex items-end touch-none"
           >
             {/* Glowing insertion guide line (during manual draw placement OR drag-reordering) */}
             {(isWaitingManualPlacement || (drag?.active && !drag.overPlayZone)) && (
@@ -861,33 +892,43 @@ export const HandDock: React.FC<HandDockProps> = ({
                     ? focusedSlotIdx
                     : null;
 
+              const rowIdx = useTwoRows && slotIdx >= row0Count ? 1 : 0;
+              const colInRow = useTwoRows && rowIdx === 1 ? slotIdx - row0Count : slotIdx;
+              const thisRowWidth = rowIdx === 1 ? row1Width : row0Width;
+              const rowCenterOffset = Math.round((totalRailWidth - thisRowWidth) / 2);
+
               let gapShift = 0;
-              if (activeGapIdx !== null) {
-                if (slotIdx < activeGapIdx) gapShift = -11;
-                else gapShift = 15;
-              } else if (
-                activeSpreadOrigin !== null &&
-                !isWaitingManualPlacement &&
-                !drag?.active &&
-                slotStepPx < 56 &&
-                slotIdx > activeSpreadOrigin
-              ) {
-                // Smoothly fan cards right of hovered/focused card open while keeping monotonic z-index!
-                gapShift = 44;
+              if (!useTwoRows) {
+                if (activeGapIdx !== null) {
+                  if (slotIdx < activeGapIdx) gapShift = -11;
+                  else gapShift = 15;
+                } else if (
+                  !useCompactCard &&
+                  activeSpreadOrigin !== null &&
+                  !isWaitingManualPlacement &&
+                  !drag?.active &&
+                  slotStepPx < 56 &&
+                  slotIdx > activeSpreadOrigin
+                ) {
+                  gapShift = 44;
+                }
               }
 
-              const leftPx = slotIdx * slotStepPx + gapShift;
+              const leftPx = rowCenterOffset + colInRow * slotStepPx + gapShift;
+              const baseBottomPx = useTwoRows ? (rowIdx === 0 ? 62 : 0) : 0;
               const normPos = slots.length > 1 ? (slotIdx / (slots.length - 1)) * 2 - 1 : 0;
-              const archTiltDeg = !isStack && slots.length >= 6 ? normPos * 1.7 : 0;
-              const archDropPx = !isStack && slots.length >= 6 ? Math.round(normPos * normPos * 5) : 0;
+              const archTiltDeg = !useCompactCard && !isStack && slots.length >= 6 ? normPos * 1.7 : 0;
+              const archDropPx = !useCompactCard && !isStack && slots.length >= 6 ? Math.round(normPos * normPos * 5) : 0;
               const isFocused = keyboardActive && focusedSlotIdx === slotIdx && !isWaitingManualPlacement;
+              const slotZIndex = useTwoRows ? (rowIdx === 0 ? colInRow + 1 : 50 + colInRow) : slotIdx + 1;
 
               if (!isStack) {
                 const cardId = slot.cardIds[0];
                 const card = cardById.get(cardId);
                 if (!card) return null;
                 const isSelected = selectedIds.has(card.id);
-                const isHovered = hoveredSlotIdx === slotIdx && !isWaitingManualPlacement && !drag?.active;
+                const isHovered = !useCompactCard && hoveredSlotIdx === slotIdx && !isWaitingManualPlacement && !drag?.active;
+                const liftPx = useCompactCard ? 16 : 26;
 
                 return (
                   <div
@@ -895,15 +936,15 @@ export const HandDock: React.FC<HandDockProps> = ({
                     data-testid="hand-card-slot"
                     style={{
                       left: `${leftPx}px`,
-                      bottom: `${-archDropPx}px`,
-                      zIndex: slotIdx + 1,
+                      bottom: `${baseBottomPx - archDropPx}px`,
+                      zIndex: slotZIndex,
                       transform: isSelected
-                        ? `translateY(-26px) rotate(${archTiltDeg * 0.3}deg)`
+                        ? `translateY(-${liftPx}px) rotate(${archTiltDeg * 0.3}deg)`
                         : isHovered || isFocused
                           ? 'translateY(-14px)'
                           : `rotate(${archTiltDeg}deg)`,
                     }}
-                    onMouseEnter={() => setHoveredSlotIdx(slotIdx)}
+                    onMouseEnter={() => { if (!useCompactCard) setHoveredSlotIdx(slotIdx); }}
                     className={`absolute transition-[left,transform,opacity] duration-150 ease-out ${
                       isBeingDragged ? 'opacity-25 scale-95' : ''
                     }`}
@@ -917,7 +958,7 @@ export const HandDock: React.FC<HandDockProps> = ({
 
                     <PlayingCard
                       card={card}
-                      size="md"
+                      size={cardSize}
                       selected={isSelected}
                       focused={isFocused}
                       badges={getCardBadges(card)}
@@ -982,7 +1023,7 @@ export const HandDock: React.FC<HandDockProps> = ({
                 .map((id) => cardById.get(id))
                 .filter((c): c is Card => Boolean(c));
               const allStackSelected = stackCards.every((c) => selectedIds.has(c.id));
-              const stackStepY = Math.min(20, Math.max(15, Math.floor(84 / stackCards.length)));
+              const stackStepY = Math.min(useCompactCard ? 14 : 20, Math.max(12, Math.floor((useCompactCard ? 54 : 84) / stackCards.length)));
 
               return (
                 <div
@@ -990,12 +1031,13 @@ export const HandDock: React.FC<HandDockProps> = ({
                   data-testid="hand-stack-slot"
                   style={{
                     left: `${leftPx}px`,
-                    zIndex: slotIdx + 1,
+                    bottom: `${baseBottomPx}px`,
+                    zIndex: slotZIndex,
                     width: `${cardWidth}px`,
-                    height: `${152 + (stackCards.length - 1) * stackStepY}px`,
+                    height: `${cardHeight + (stackCards.length - 1) * stackStepY}px`,
                   }}
-                  onMouseEnter={() => setHoveredSlotIdx(slotIdx)}
-                  className={`absolute bottom-0 transition-[left,transform,opacity] duration-150 ${
+                  onMouseEnter={() => { if (!useCompactCard) setHoveredSlotIdx(slotIdx); }}
+                  className={`absolute transition-[left,transform,opacity] duration-150 ${
                     isBeingDragged ? 'opacity-25 scale-95' : ''
                   } ${allStackSelected ? '-translate-y-4' : isFocused ? '-translate-y-2' : ''}`}
                 >
@@ -1051,7 +1093,7 @@ export const HandDock: React.FC<HandDockProps> = ({
                       >
                         <PlayingCard
                           card={card}
-                          size="md"
+                          size={cardSize}
                           selected={isSel}
                           focused={isFocused && cIdx === stackCards.length - 1}
                           badges={getCardBadges(card)}
@@ -1095,33 +1137,33 @@ export const HandDock: React.FC<HandDockProps> = ({
       </div>
 
       {/* Tactile Hand Organization Toolbar + Compact Vim Shortcut Legend */}
-      <div className="mt-1 flex items-center justify-center gap-2 text-[11px]">
-        <div className="flex items-center gap-1 px-2.5 py-1 rounded-full salon-glass border-amber-300/25">
+      <div className={`${vp.isCompactHeight ? 'mt-0.5 text-[10px]' : 'mt-1 text-[11px]'} flex items-center justify-center gap-2`}>
+        <div className={`flex items-center gap-1 ${vp.isCompactHeight ? 'px-2 py-0.5' : 'px-2.5 py-1'} rounded-full salon-glass border-amber-300/25`}>
           <button
             type="button"
             onClick={onSortByRank}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-full hover:bg-amber-400/20 text-amber-100/90 transition cursor-pointer"
+            className="flex items-center gap-1 px-1.5 md:px-2 py-0.5 rounded-full hover:bg-amber-400/20 text-amber-100/90 transition cursor-pointer whitespace-nowrap"
             title="按当前点数大小理牌（快捷键 R）"
           >
             <ArrowUpDown className="w-3 h-3 text-amber-300" />
-            按点数 (R)
+            按点数<span className="hidden md:inline"> (R)</span>
           </button>
           <span className="text-white/15">|</span>
           <button
             type="button"
             onClick={onSortBySuit}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-full hover:bg-amber-400/20 text-amber-100/90 transition cursor-pointer"
+            className="flex items-center gap-1 px-1.5 md:px-2 py-0.5 rounded-full hover:bg-amber-400/20 text-amber-100/90 transition cursor-pointer whitespace-nowrap"
             title="按花色整理手牌（快捷键 F）"
           >
             <LayoutGrid className="w-3 h-3 text-amber-300" />
-            按花色 (F)
+            按花色<span className="hidden md:inline"> (F)</span>
           </button>
           <span className="text-white/15">|</span>
           <button
             type="button"
             disabled={selectedIds.size < 2}
             onClick={handleGroupSelected}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded-full transition ${
+            className={`flex items-center gap-1 px-1.5 md:px-2 py-0.5 rounded-full transition whitespace-nowrap ${
               selectedIds.size >= 2
                 ? 'bg-amber-400/20 hover:bg-amber-400/35 text-amber-200 cursor-pointer font-semibold'
                 : 'text-slate-500 cursor-not-allowed'
@@ -1129,7 +1171,7 @@ export const HandDock: React.FC<HandDockProps> = ({
             title="将已选牌叠成一列（快捷键 G）"
           >
             <Layers className="w-3 h-3" />
-            叠为一列 (G)
+            叠为一列<span className="hidden md:inline"> (G)</span>
           </button>
           {hasAnyStack && (
             <>

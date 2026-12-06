@@ -68,7 +68,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   };
 
   return (
-    <div className="relative w-full h-full overflow-hidden flex flex-col justify-between">
+    <div className="relative w-full h-full overflow-y-auto md:overflow-hidden flex flex-col justify-between">
       {/* Alchemical Chemical-Element Observatory Salon Backdrop */}
       <img
         src={assetUrl('assets/bg-salon.jpg')}
@@ -78,26 +78,26 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       <div className="fixed inset-0 bg-gradient-to-b from-[#090e1f]/78 via-[#0c142a]/66 to-[#080c1a]/92 pointer-events-none" />
 
       {/* Top Navigation Bar */}
-      <header className="relative z-20 flex items-center justify-between px-8 py-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-300/90 via-sky-300/80 to-indigo-500 p-[1.5px] shadow-[0_0_24px_rgba(244,198,108,0.4)]">
-            <div className="w-full h-full rounded-[14px] bg-[#0e152b] flex items-center justify-center">
-              <SalonEmblem className="w-7 h-7" />
+      <header className="relative z-20 flex items-center justify-between gap-2 px-4 py-3 md:px-8 md:py-4 shrink-0">
+        <div className="flex items-center gap-2.5 md:gap-3.5 min-w-0">
+          <div className="w-9 h-9 md:w-11 md:h-11 rounded-xl md:rounded-2xl bg-gradient-to-br from-amber-300/90 via-sky-300/80 to-indigo-500 p-[1.5px] shadow-[0_0_24px_rgba(244,198,108,0.4)] shrink-0">
+            <div className="w-full h-full rounded-[11px] md:rounded-[14px] bg-[#0e152b] flex items-center justify-center">
+              <SalonEmblem className="w-5 h-5 md:w-7 md:h-7" />
             </div>
           </div>
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="font-serif-jp font-black text-2xl tracking-[0.14em] bg-gradient-to-r from-amber-100 via-sky-100 to-amber-200 bg-clip-text text-transparent">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="font-serif-jp font-black text-lg sm:text-xl md:text-2xl tracking-[0.12em] bg-gradient-to-r from-amber-100 via-sky-100 to-amber-200 bg-clip-text text-transparent whitespace-nowrap">
                 愚者牌庄
               </h1>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-widest bg-amber-400/16 border border-amber-300/40 text-amber-200">
+              <span className="hidden sm:inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-widest bg-amber-400/16 border border-amber-300/40 text-amber-200 whitespace-nowrap">
                 THE FOOL&apos;S SALON
               </span>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1.5 md:gap-2.5 shrink-0">
           {/* Player Profile & Career Record */}
           <div className="hidden xl:flex items-center gap-2.5 px-3 py-1 rounded-2xl salon-glass border-amber-300/35">
             <img
@@ -122,31 +122,33 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <button
             type="button"
             onClick={onOpenGallery}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl salon-glass hover:border-pink-300/60 text-pink-100 text-xs font-bold transition cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 rounded-xl salon-glass hover:border-pink-300/60 text-pink-100 text-xs font-bold transition cursor-pointer whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5 text-pink-300" />
-            元素图鉴 (H~Si)
+            <span className="hidden sm:inline">元素图鉴 (H~Si)</span>
+            <span className="sm:hidden">图鉴</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenRules}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl salon-glass hover:border-amber-300/60 text-amber-100 text-xs font-bold transition cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 rounded-xl salon-glass hover:border-amber-300/60 text-amber-100 text-xs font-bold transition cursor-pointer whitespace-nowrap"
           >
             <BookOpen className="w-3.5 h-3.5 text-amber-300" />
-            规则与操作
+            <span className="hidden sm:inline">规则与操作</span>
+            <span className="sm:hidden">规则</span>
           </button>
 
           <button
             type="button"
             onClick={onToggleBgm}
             title={bgmOn ? '关闭背景音乐' : '开启牌庄背景音乐'}
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl salon-glass text-xs font-semibold transition cursor-pointer ${
+            className={`flex items-center gap-1 px-2 md:px-2.5 py-1.5 rounded-xl salon-glass text-xs font-semibold transition cursor-pointer ${
               bgmOn ? 'border-sky-300/60 text-sky-200' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <Music className="w-3.5 h-3.5" />
-            背景乐
+            <span className="hidden md:inline">背景乐</span>
           </button>
 
           <button
@@ -161,17 +163,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       </header>
 
       {/* Center Content Container */}
-      <main className="relative z-20 flex-1 flex flex-col justify-center max-w-[1260px] w-full mx-auto px-8 py-2 gap-5">
+      <main className="relative z-20 flex-1 flex flex-col justify-start md:justify-center max-w-[1260px] w-full mx-auto px-4 md:px-8 py-2 pb-6 md:pb-2 gap-4 md:gap-5">
         {/* Step 1: Game Mode Selector */}
         <section>
-          <div className="flex items-center justify-between mb-2.5">
+          <div className="flex items-center justify-between mb-2">
             <h2 className="font-serif-jp font-bold text-sm text-amber-200 tracking-[0.12em] flex items-center gap-2">
               <span className="w-1.5 h-4 rounded-full bg-gradient-to-b from-amber-300 to-sky-400" />
               选择玩法
             </h2>
           </div>
 
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 md:gap-4">
             {GAME_LIST.map((plugin) => {
               const active = config.gameId === plugin.id;
               return (
@@ -202,15 +204,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
         {/* Step 2: Independent 3-AI Customizer (N × 3 Matrix, N = 1..120) */}
         <section>
-          <div className="flex items-center justify-between mb-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
             <h2 className="font-serif-jp font-bold text-sm text-amber-200 tracking-[0.12em] flex items-center gap-2">
               <span className="w-1.5 h-4 rounded-full bg-gradient-to-b from-sky-300 to-indigo-400" />
               对手与搭档
             </h2>
 
             {/* Quick Presets */}
-            <div className="flex items-center gap-1.5 text-[11px]">
-              <span className="text-slate-400 mr-1">快捷预设：</span>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="hidden sm:inline text-slate-400 mr-1">快捷预设：</span>
               <button
                 type="button"
                 onClick={() => applyPreset(4, 'none')}
@@ -235,7 +237,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 md:gap-4">
             {config.aiConfigs.map((ai) => {
               const char = CHARACTERS[ai.characterId];
               const seatRole =
@@ -380,8 +382,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         </section>
 
         {/* Bottom Match Options + Launch CTA */}
-        <section className="flex items-center justify-between gap-4 px-5 py-3.5 rounded-2xl salon-glass border-amber-300/35">
-          <div className="flex items-center gap-6 flex-wrap">
+        <section className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 md:gap-4 px-4 md:px-5 py-3.5 rounded-2xl salon-glass border-amber-300/35">
+          <div className="flex items-center gap-3 md:gap-5 flex-wrap">
             {config.gameId !== 'doudizhu' && (
               <div className="flex items-center gap-2.5 text-xs">
                 <span className="text-amber-200/90 font-bold">起始级牌：</span>
@@ -459,7 +461,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <button
             type="button"
             onClick={onStartGame}
-            className="flex items-center gap-2.5 px-10 py-3 rounded-2xl bg-gradient-to-r from-amber-300 via-amber-400 to-sky-400 hover:brightness-110 active:scale-[0.98] text-[#120d05] font-serif-jp font-black text-lg tracking-[0.16em] shadow-[0_8px_32px_rgba(245,175,90,0.48)] border border-amber-100/80 transition cursor-pointer shrink-0"
+            className="flex items-center justify-center gap-2.5 px-8 md:px-10 py-3 rounded-2xl bg-gradient-to-r from-amber-300 via-amber-400 to-sky-400 hover:brightness-110 active:scale-[0.98] text-[#120d05] font-serif-jp font-black text-base md:text-lg tracking-[0.16em] shadow-[0_8px_32px_rgba(245,175,90,0.48)] border border-amber-100/80 transition cursor-pointer shrink-0 w-full sm:w-auto"
           >
             <Play className="w-5 h-5 fill-current" />
             开始牌局

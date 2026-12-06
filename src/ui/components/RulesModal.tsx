@@ -15,18 +15,18 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, defaultTab = 'guan
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-6"
+      className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2.5 md:p-6"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[760px] max-h-[82vh] rounded-3xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[760px] max-h-[88dvh] md:max-h-[82vh] rounded-2xl md:rounded-3xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-amber-300/20 bg-slate-950/60">
-          <div className="flex items-center gap-2.5">
-            <BookOpen className="w-5 h-5 text-amber-300" />
-            <h2 className="font-serif-jp font-black text-lg text-amber-100 tracking-wider">
+        <div className="flex items-center justify-between px-4 md:px-6 py-3 md:py-4 border-b border-amber-300/20 bg-slate-950/60">
+          <div className="flex items-center gap-2 md:gap-2.5">
+            <BookOpen className="w-4 h-4 md:w-5 md:h-5 text-amber-300" />
+            <h2 className="font-serif-jp font-black text-base md:text-lg text-amber-100 tracking-wider">
               愚者牌庄 · 规则与操作指南
             </h2>
           </div>
@@ -40,7 +40,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, defaultTab = 'guan
         </div>
 
         {/* Tabs */}
-        <div className="flex items-center gap-2 px-6 pt-3 border-b border-white/10 pb-3 bg-slate-950/35">
+        <div className="flex items-center gap-1.5 md:gap-2 px-4 md:px-6 pt-2.5 md:pt-3 border-b border-white/10 pb-2.5 md:pb-3 bg-slate-950/35 overflow-x-auto">
           {[
             { id: 'guandan' as const, label: '掼蛋规则' },
             { id: 'doudizhu' as const, label: '四人斗地主规则' },
@@ -51,7 +51,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, defaultTab = 'guan
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+              className={`px-3 md:px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
                 tab === t.id
                   ? 'bg-gradient-to-r from-amber-400/30 to-sky-400/25 border border-amber-300/60 text-amber-100'
                   : 'bg-white/5 text-slate-400 hover:text-slate-200 border border-transparent'

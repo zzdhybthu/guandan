@@ -75,6 +75,7 @@ import { SeatPanel } from './SeatPanel';
 import { CardCounterModal } from './CardCounterModal';
 import { VfxEvent, VfxOverlay } from './VfxOverlay';
 import { HintConfigControl } from './HintConfigControl';
+import { useViewport } from '../useViewport';
 import {
   ArrowLeft,
   BookOpen,
@@ -133,6 +134,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   onCareerUpdated,
 }) => {
   const plugin = useMemo(() => getGamePlugin(config.gameId), [config.gameId]);
+  const vp = useViewport();
+  const playedCardSize: 'xs' | 'sm' = vp.isMobile || vp.isCompactHeight ? 'xs' : 'sm';
 
   const [state, setState] = useState<AnyGameState>(() => plugin.createInitialState(config));
   const [prevGuandanFinish, setPrevGuandanFinish] = useState<number[] | undefined>(undefined);
@@ -1360,7 +1363,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         <div className="flex -space-x-6">
           {cards.map((c, idx) => (
             <div key={c.id} style={{ transform: `rotate(${(idx - (cards.length - 1) / 2) * 2}deg)` }}>
-              <PlayingCard card={c} size="sm" badges={getCardBadges(c)} />
+              <PlayingCard card={c} size={playedCardSize} badges={getCardBadges(c)} />
             </div>
           ))}
         </div>
@@ -1409,47 +1412,52 @@ export const GameTable: React.FC<GameTableProps> = ({
       <div className="fixed inset-0 bg-[#0b1020]/75 pointer-events-none" />
 
       {/* ===== TOP HUD BAR ===== */}
-      <header className="relative z-30 h-13 px-4 flex items-center justify-between gap-2 border-b border-amber-300/20 bg-slate-950/70 backdrop-blur-md shrink-0">
+      <header
+        className={`relative z-30 ${
+          vp.isCompactHeight ? 'h-9 px-2' : 'h-11 md:h-13 px-2 md:px-4'
+        } flex items-center justify-between gap-1.5 md:gap-2 border-b border-amber-300/20 bg-slate-950/75 backdrop-blur-md shrink-0 overflow-x-auto`}
+      >
         {/* Left: Back + Game Title + Scoreboard */}
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 md:gap-2 min-w-0 shrink-0">
           <button
             type="button"
+            aria-label="返回大厅"
             onClick={() => {
               aiClient.cancelAll();
               onBackToLobby();
             }}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+            className="flex items-center gap-1 px-2 md:px-2.5 py-1 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            大厅
+            <span className="hidden lg:inline">大厅</span>
           </button>
 
-          <div className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-400/15 border border-amber-300/40 whitespace-nowrap shrink-0">
-            <span className="font-serif-jp font-black text-sm text-amber-200">{plugin.nameZh}</span>
-            <span className="text-white/25">|</span>
-            <span className="text-xs text-amber-100/90 font-semibold">第{state.roundNumber}局</span>
+          <div className="flex items-center gap-1.5 px-2 lg:px-3 py-1 rounded-xl bg-amber-400/15 border border-amber-300/40 whitespace-nowrap shrink-0">
+            <span className="font-serif-jp font-black text-xs lg:text-sm text-amber-200">{plugin.nameZh}</span>
+            <span className="hidden lg:inline text-white/25">|</span>
+            <span className="hidden lg:inline text-xs text-amber-100/90 font-semibold">第{state.roundNumber}局</span>
           </div>
 
           {/* Game-specific Live Scoreboard Pill */}
           {state.gameId === 'guandan' && (
-            <div className="flex items-center gap-3 px-3.5 py-1 rounded-xl bg-slate-900/80 border border-white/15 text-xs">
+            <div className="flex items-center gap-1.5 lg:gap-3 px-2 lg:px-3.5 py-1 rounded-xl bg-slate-900/80 border border-white/15 text-[11px] lg:text-xs whitespace-nowrap shrink-0">
               <span className="text-teal-300 font-bold">
-                我方打 {RANK_LABELS[state.teamLevels[0]]}
+                <span className="hidden lg:inline">我方打 </span>{RANK_LABELS[state.teamLevels[0]]}
               </span>
-              <span className="text-slate-500">vs</span>
+              <span className="text-slate-500">:</span>
               <span className="text-rose-300 font-bold">
-                敌方打 {RANK_LABELS[state.teamLevels[1]]}
+                <span className="hidden lg:inline">敌方打 </span>{RANK_LABELS[state.teamLevels[1]]}
               </span>
               <span className="text-white/20">|</span>
               <span className="text-amber-300 font-black flex items-center gap-1">
-                <Sparkles className="w-3 h-3" />
-                当前级牌：{RANK_LABELS[state.currentLevel]}（逢人配 ♥{RANK_LABELS[state.currentLevel]}）
+                <Sparkles className="w-3 h-3 hidden lg:inline" />
+                <span className="hidden lg:inline">当前级牌：</span>♥{RANK_LABELS[state.currentLevel]}
               </span>
               {state.phase === 'drawing' && state.starterCard && (
                 <>
-                  <span className="text-white/20">|</span>
-                  <span className="text-sky-200 font-bold">
-                    先手牌：{state.starterCard.suit === 'joker' ? RANK_LABELS[state.starterCard.rank] : `${SUIT_SYMBOLS[state.starterCard.suit]}${RANK_LABELS[state.starterCard.rank]}`}
+                  <span className="hidden lg:inline text-white/20">|</span>
+                  <span className="hidden lg:inline text-sky-200 font-bold">
+                    先手：{state.starterCard.suit === 'joker' ? RANK_LABELS[state.starterCard.rank] : `${SUIT_SYMBOLS[state.starterCard.suit]}${RANK_LABELS[state.starterCard.rank]}`}
                   </span>
                 </>
               )}
@@ -1457,17 +1465,17 @@ export const GameTable: React.FC<GameTableProps> = ({
           )}
 
           {state.gameId === 'doudizhu' && (
-            <div className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-slate-900/80 border border-white/15 text-xs whitespace-nowrap shrink-0">
+            <div className="flex items-center gap-1.5 md:gap-2 px-2 md:px-2.5 py-1 rounded-xl bg-slate-900/80 border border-white/15 text-[11px] md:text-xs whitespace-nowrap shrink-0">
               <span className="text-amber-300 font-bold">
-                地主牌{' '}
+                地主{' '}
                 {state.landlordCard.suit === 'joker'
                   ? RANK_LABELS[state.landlordCard.rank]
                   : `${SUIT_SYMBOLS[state.landlordCard.suit]}${RANK_LABELS[state.landlordCard.rank]}`}
               </span>
               <span className="text-white/20">|</span>
               <span className="text-rose-300 font-black">×{state.multiplier}</span>
-              <span className="text-white/20">|</span>
-              <div className="flex items-center gap-1">
+              <span className="hidden lg:inline text-white/20">|</span>
+              <div className="hidden lg:flex items-center gap-1">
                 <span className="text-slate-400">底牌:</span>
                 {state.bottomCardsRevealed ? (
                   state.bottomCards.map((c) => (
@@ -1486,111 +1494,97 @@ export const GameTable: React.FC<GameTableProps> = ({
           )}
 
           {state.gameId === 'bashifen' && (
-            <div className="flex items-center gap-3 px-3.5 py-1 rounded-xl bg-slate-900/80 border border-white/15 text-xs">
-              <span className="text-teal-300 font-bold">我方打 {RANK_LABELS[state.teamLevels[0]]}</span>
-              <span className="text-rose-300 font-bold">敌方打 {RANK_LABELS[state.teamLevels[1]]}</span>
-              <span className="text-white/20">|</span>
+            <div className="flex items-center gap-1.5 md:gap-3 px-2 md:px-3.5 py-1 rounded-xl bg-slate-900/80 border border-white/15 text-[11px] md:text-xs whitespace-nowrap shrink-0">
+              <span className="hidden sm:inline text-teal-300 font-bold">我方{RANK_LABELS[state.teamLevels[0]]}</span>
+              <span className="hidden sm:inline text-rose-300 font-bold">敌方{RANK_LABELS[state.teamLevels[1]]}</span>
+              <span className="hidden sm:inline text-white/20">|</span>
               <span className="text-amber-300 font-black">
-                主牌：{state.trumpSuit ? (state.trumpSuit === 'joker' ? '无主' : `${SUIT_SYMBOLS[state.trumpSuit]}${SUIT_NAMES_ZH[state.trumpSuit]}`) : '待亮主'} · 打{RANK_LABELS[state.currentLevel]}
+                {state.trumpSuit ? (state.trumpSuit === 'joker' ? '无主' : `${SUIT_SYMBOLS[state.trumpSuit]}`) : '待亮'}·打{RANK_LABELS[state.currentLevel]}
               </span>
-              {state.phase === 'drawing' && state.isFirstRound && state.starterCard && (
-                <>
-                  <span className="text-white/20">|</span>
-                  <span className="text-sky-200 font-bold">
-                    定庄牌：{state.starterCard.suit === 'joker' ? RANK_LABELS[state.starterCard.rank] : `${SUIT_SYMBOLS[state.starterCard.suit]}${RANK_LABELS[state.starterCard.rank]}`}
-                  </span>
-                </>
-              )}
               <span className="text-white/20">|</span>
-              <div className="flex items-center gap-2">
-                <span className="text-amber-100 font-bold">
-                  闲家抓分 <strong className="text-amber-300 text-sm">{state.defenderPoints}</strong> / 80
-                </span>
-                <div className="w-20 h-2 rounded-full bg-slate-800 overflow-hidden border border-white/10">
-                  <div
-                    style={{ width: `${Math.min(100, (state.defenderPoints / 80) * 100)}%` }}
-                    className={`h-full transition-all duration-300 ${
-                      state.defenderPoints >= 80
-                        ? 'bg-gradient-to-r from-emerald-400 to-amber-300'
-                        : 'bg-gradient-to-r from-amber-500 to-rose-400'
-                    }`}
-                  />
-                </div>
-              </div>
+              <span className="text-amber-100 font-bold">
+                <strong className="text-amber-300">{state.defenderPoints}</strong>/80分
+              </span>
             </div>
           )}
         </div>
 
         {/* Right Utility Controls */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 md:gap-1.5 shrink-0">
           {state.gameId === 'bashifen' && state.lastCompletedTrick && (
             <button
               type="button"
               onClick={() => setShowLastTrick((v) => !v)}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+              className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
             >
               <History className="w-3.5 h-3.5 text-amber-300" />
               上一墩
             </button>
           )}
 
-          <HintConfigControl
-            hintConfig={hintConfig}
-            onChange={updateHintConfig}
-            placement="down"
-            compact
-          />
+          <div className="hidden sm:block">
+            <HintConfigControl
+              hintConfig={hintConfig}
+              onChange={updateHintConfig}
+              placement="down"
+              compact
+            />
+          </div>
 
           <button
             type="button"
+            title="记牌器"
             onClick={() =>
               setCounterModal((c) =>
                 c.open && c.tab === 'counter' ? { ...c, open: false } : { open: true, tab: 'counter' },
               )
             }
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
               counterModal.open && counterModal.tab === 'counter'
                 ? 'bg-amber-400/25 border-amber-300/65 text-amber-100'
                 : 'bg-white/8 hover:bg-white/15 border-white/15 text-slate-200'
             }`}
           >
             <Calculator className="w-3.5 h-3.5 text-amber-300" />
-            记牌器
+            <span className="hidden lg:inline">记牌器</span>
           </button>
 
           <button
             type="button"
+            title="AI 推演面板"
             onClick={() =>
               setCounterModal((c) =>
                 c.open && c.tab === 'telemetry' ? { ...c, open: false } : { open: true, tab: 'telemetry' },
               )
             }
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
               counterModal.open && counterModal.tab === 'telemetry'
                 ? 'bg-amber-400/25 border-amber-300/65 text-amber-100'
                 : 'bg-white/8 hover:bg-white/15 border-white/15 text-slate-200'
             }`}
           >
             <Brain className="w-3.5 h-3.5 text-sky-300" />
-            AI推演
+            <span className="hidden lg:inline">AI推演</span>
           </button>
 
           <button
             type="button"
+            title="元素图鉴"
             onClick={onOpenGallery}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-pink-100 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            className="hidden sm:flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-pink-100 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
           >
             <Sparkles className="w-3.5 h-3.5 text-pink-300" />
-            图鉴
+            <span className="hidden lg:inline">图鉴</span>
           </button>
 
           <button
             type="button"
+            title="规则说明"
             onClick={onOpenRules}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            className="hidden sm:flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
           >
             <BookOpen className="w-3.5 h-3.5 text-amber-300" />
-            规则
+            <span className="hidden lg:inline">规则</span>
           </button>
 
           <button
@@ -1599,7 +1593,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             title="重新洗牌开局"
             className="p-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 cursor-pointer shrink-0"
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw className="w-3.5 h-3.5 md:w-4 md:h-4" />
           </button>
 
           <button
@@ -1609,7 +1603,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               setVoiceEnabled(next);
               voicePack.setEnabled(next);
             }}
-            title={voiceEnabled ? '关闭梗语音包' : '开启欢乐语音包'}
+            title={voiceEnabled ? '关闭语音包' : '开启语音包'}
             className={`flex items-center gap-1 px-2 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
               voiceEnabled
                 ? 'bg-rose-500/18 border-rose-300/45 text-rose-100'
@@ -1617,14 +1611,14 @@ export const GameTable: React.FC<GameTableProps> = ({
             }`}
           >
             {voiceEnabled ? <Mic className="w-3.5 h-3.5 text-rose-300" /> : <MicOff className="w-3.5 h-3.5" />}
-            语音包
+            <span className="hidden lg:inline">语音包</span>
           </button>
 
           <button
             type="button"
             onClick={onToggleBgm}
-            title={bgmOn ? '关闭背景乐' : '开启古筝背景乐'}
-            className={`p-1.5 rounded-xl border transition cursor-pointer ${
+            title={bgmOn ? '关闭背景乐' : '开启背景乐'}
+            className={`hidden sm:block p-1.5 rounded-xl border transition cursor-pointer ${
               bgmOn
                 ? 'bg-sky-500/20 border-sky-300/50 text-sky-200'
                 : 'bg-white/8 hover:bg-white/15 border-white/15 text-slate-400'
@@ -1636,21 +1630,43 @@ export const GameTable: React.FC<GameTableProps> = ({
           <button
             type="button"
             onClick={onToggleMute}
-            className="p-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-amber-200 cursor-pointer"
+            className="p-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-amber-200 cursor-pointer shrink-0"
           >
-            {muted ? <VolumeX className="w-4 h-4 text-slate-400" /> : <Volume2 className="w-4 h-4" />}
+            {muted ? <VolumeX className="w-3.5 h-3.5 md:w-4 md:h-4 text-slate-400" /> : <Volume2 className="w-3.5 h-3.5 md:w-4 md:h-4" />}
           </button>
         </div>
       </header>
 
-      {/* ===== MAIN DESKTOP TABLETOP ARENA ===== */}
-      <main className="relative z-10 flex-1 flex flex-col justify-between p-3 pb-1 overflow-hidden">
+      {/* ===== MAIN RESPONSIVE TABLETOP ARENA ===== */}
+      <main
+        className={`relative z-10 flex-1 flex flex-col justify-between overflow-hidden ${
+          vp.isCompactHeight ? 'p-1 pb-0.5' : 'p-1.5 md:p-3 pb-1'
+        }`}
+      >
         {/* Felt Arena Container */}
-        <div className="relative flex-1 rounded-[32px] salon-table-felt overflow-hidden flex flex-col justify-between px-5 py-3">
+        <div
+          className={`relative flex-1 salon-table-felt overflow-hidden flex flex-col justify-between ${
+            vp.isCompactHeight
+              ? 'rounded-[16px] px-2.5 py-1'
+              : 'rounded-[20px] md:rounded-[32px] px-2 py-2 md:px-5 md:py-3'
+          }`}
+        >
           {/* Subtle Center Crest Watermark */}
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.075]">
-            <div className="w-[330px] h-[330px] rounded-full border border-amber-300/60 flex items-center justify-center">
-              <SalonEmblem className="w-[210px] h-[210px]" />
+            <div
+              className={`${
+                vp.isCompactHeight
+                  ? 'w-[120px] h-[120px]'
+                  : 'w-[200px] h-[200px] md:w-[330px] md:h-[330px]'
+              } rounded-full border border-amber-300/60 flex items-center justify-center`}
+            >
+              <SalonEmblem
+                className={
+                  vp.isCompactHeight
+                    ? 'w-[76px] h-[76px]'
+                    : 'w-[130px] h-[130px] md:w-[210px] md:h-[210px]'
+                }
+              />
             </div>
           </div>
 
@@ -1671,7 +1687,44 @@ export const GameTable: React.FC<GameTableProps> = ({
           )}
 
           {/* TOP ROW: North Seat (4p games) or Status Pill (3p Dou Dizhu) */}
-          <div className="relative z-20 flex flex-col items-center justify-start min-h-[82px]">
+          <div
+            className={`relative z-20 flex flex-col items-center justify-start ${
+              vp.isCompactHeight ? 'min-h-0' : 'min-h-[82px]'
+            }`}
+          >
+            {vp.isCompactHeight && (
+              <>
+                <div className="absolute top-0 left-0 z-30">
+                  <SeatPanel
+                    player={leftSeatPlayer}
+                    cardCount={state.hands[leftSeatPlayer.seat].length}
+                    isActiveTurn={currentSeat === leftSeatPlayer.seat}
+                    isThinking={thinkingSeat === leftSeatPlayer.seat}
+                    roleTag={getSeatRole(leftSeatPlayer.seat).tag}
+                    roleTone={getSeatRole(leftSeatPlayer.seat).tone}
+                    quote={quotesBySeat[leftSeatPlayer.seat]}
+                    layout="left"
+                    compact
+                    onEditAI={(s) => setEditingAiSeat(s)}
+                  />
+                </div>
+                <div className="absolute top-0 right-0 z-30">
+                  <SeatPanel
+                    player={rightSeatPlayer}
+                    cardCount={state.hands[rightSeatPlayer.seat].length}
+                    isActiveTurn={currentSeat === rightSeatPlayer.seat}
+                    isThinking={thinkingSeat === rightSeatPlayer.seat}
+                    roleTag={getSeatRole(rightSeatPlayer.seat).tag}
+                    roleTone={getSeatRole(rightSeatPlayer.seat).tone}
+                    quote={quotesBySeat[rightSeatPlayer.seat]}
+                    layout="right"
+                    compact
+                    onEditAI={(s) => setEditingAiSeat(s)}
+                  />
+                </div>
+              </>
+            )}
+
             {topSeatPlayer ? (
               <SeatPanel
                 player={topSeatPlayer}
@@ -1682,6 +1735,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 roleTone={getSeatRole(topSeatPlayer.seat).tone}
                 quote={quotesBySeat[topSeatPlayer.seat]}
                 layout="top"
+                compact={vp.isCompactHeight}
                 onEditAI={(s) => setEditingAiSeat(s)}
               />
             ) : (
@@ -1692,34 +1746,56 @@ export const GameTable: React.FC<GameTableProps> = ({
 
             {/* North Seat Played Cards */}
             {topSeatPlayer && (
-              <div className="mt-2 min-h-[36px] flex items-center justify-center">
+              <div
+                className={`${
+                  vp.isCompactHeight ? 'mt-0.5 min-h-0' : 'mt-2 min-h-[36px]'
+                } flex items-center justify-center`}
+              >
                 {renderSeatPlayedCards(topSeatPlayer.seat)}
               </div>
             )}
           </div>
 
           {/* MIDDLE ROW: West Seat + Center Play/Draw Stage + East Seat */}
-          <div className="relative z-20 flex-1 flex items-center justify-between gap-4 -mt-5 mb-2">
+          <div
+            className={`relative z-20 flex-1 flex items-center justify-between ${
+              vp.isCompactHeight
+                ? 'gap-2 mt-0 mb-0 min-h-0'
+                : 'gap-1.5 md:gap-4 -mt-3 md:-mt-5 mb-1 md:mb-2'
+            }`}
+          >
             {/* LEFT (West) Seat + its Play Zone */}
-            <div className="flex items-center gap-5 shrink-0 self-start mt-1">
-              <SeatPanel
-                player={leftSeatPlayer}
-                cardCount={state.hands[leftSeatPlayer.seat].length}
-                isActiveTurn={currentSeat === leftSeatPlayer.seat}
-                isThinking={thinkingSeat === leftSeatPlayer.seat}
-                roleTag={getSeatRole(leftSeatPlayer.seat).tag}
-                roleTone={getSeatRole(leftSeatPlayer.seat).tone}
-                quote={quotesBySeat[leftSeatPlayer.seat]}
-                layout="left"
-                onEditAI={(s) => setEditingAiSeat(s)}
-              />
-              <div className="min-w-[140px] flex items-center justify-start">
+            <div
+              className={`flex ${
+                vp.isCompactHeight
+                  ? 'flex-row items-center gap-2 self-center'
+                  : 'flex-col md:flex-row items-start md:items-center gap-1.5 md:gap-5 self-start mt-1'
+              } shrink-0`}
+            >
+              {!vp.isCompactHeight && (
+                <SeatPanel
+                  player={leftSeatPlayer}
+                  cardCount={state.hands[leftSeatPlayer.seat].length}
+                  isActiveTurn={currentSeat === leftSeatPlayer.seat}
+                  isThinking={thinkingSeat === leftSeatPlayer.seat}
+                  roleTag={getSeatRole(leftSeatPlayer.seat).tag}
+                  roleTone={getSeatRole(leftSeatPlayer.seat).tone}
+                  quote={quotesBySeat[leftSeatPlayer.seat]}
+                  layout="left"
+                  onEditAI={(s) => setEditingAiSeat(s)}
+                />
+              )}
+              <div className="min-w-[60px] md:min-w-[140px] flex items-center justify-start">
                 {renderSeatPlayedCards(leftSeatPlayer.seat)}
               </div>
             </div>
 
             {/* CENTER FOCAL STAGE: 3D Draw Pile during drawing OR Event Banner / South Play Zone during play */}
-            <div className="flex-1 flex flex-col items-center justify-center min-h-[160px]">
+            <div
+              className={`flex-1 flex flex-col items-center justify-center min-w-0 ${
+                vp.isCompactHeight ? 'min-h-0' : 'min-h-[110px] md:min-h-[160px]'
+              }`}
+            >
               {state.phase === 'drawing' ? (
                 <DrawPileArea
                   remainingInPile={state.drawPile.length}
@@ -1743,15 +1819,23 @@ export const GameTable: React.FC<GameTableProps> = ({
                   onDeclareTrump={handleBashifenDeclare}
                 />
               ) : (
-                <div className="flex flex-col items-center gap-2.5">
+                <div className={`flex flex-col items-center ${vp.isCompactHeight ? 'gap-1' : 'gap-2.5'}`}>
                   {state.lastEventBanner && (
-                    <div className="px-4 py-1 rounded-full bg-slate-950/65 border border-amber-300/35 text-amber-200 text-xs font-bold tracking-wide shadow">
+                    <div
+                      className={`${
+                        vp.isCompactHeight ? 'px-2.5 py-0.5 text-[10px]' : 'px-4 py-1 text-xs'
+                      } rounded-full bg-slate-950/65 border border-amber-300/35 text-amber-200 font-bold tracking-wide shadow`}
+                    >
                       ✦ {state.lastEventBanner}
                     </div>
                   )}
 
                   {/* South (Human) Played Cards */}
-                  <div className="min-h-[108px] flex items-center justify-center">
+                  <div
+                    className={`${
+                      vp.isCompactHeight ? 'min-h-[48px]' : 'min-h-[108px]'
+                    } flex items-center justify-center`}
+                  >
                     {renderSeatPlayedCards(0)}
                   </div>
                 </div>
@@ -1759,36 +1843,54 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
 
             {/* RIGHT (East) Seat + its Play Zone */}
-            <div className="flex items-center gap-5 shrink-0 self-start mt-1">
-              <div className="min-w-[140px] flex items-center justify-end">
+            <div
+              className={`flex ${
+                vp.isCompactHeight
+                  ? 'flex-row items-center gap-2 self-center'
+                  : 'flex-col-reverse md:flex-row items-end md:items-center gap-1.5 md:gap-5 self-start mt-1'
+              } shrink-0`}
+            >
+              <div className="min-w-[60px] md:min-w-[140px] flex items-center justify-end">
                 {renderSeatPlayedCards(rightSeatPlayer.seat)}
               </div>
-              <SeatPanel
-                player={rightSeatPlayer}
-                cardCount={state.hands[rightSeatPlayer.seat].length}
-                isActiveTurn={currentSeat === rightSeatPlayer.seat}
-                isThinking={thinkingSeat === rightSeatPlayer.seat}
-                roleTag={getSeatRole(rightSeatPlayer.seat).tag}
-                roleTone={getSeatRole(rightSeatPlayer.seat).tone}
-                quote={quotesBySeat[rightSeatPlayer.seat]}
-                layout="right"
-                onEditAI={(s) => setEditingAiSeat(s)}
-              />
+              {!vp.isCompactHeight && (
+                <SeatPanel
+                  player={rightSeatPlayer}
+                  cardCount={state.hands[rightSeatPlayer.seat].length}
+                  isActiveTurn={currentSeat === rightSeatPlayer.seat}
+                  isThinking={thinkingSeat === rightSeatPlayer.seat}
+                  roleTag={getSeatRole(rightSeatPlayer.seat).tag}
+                  roleTone={getSeatRole(rightSeatPlayer.seat).tone}
+                  quote={quotesBySeat[rightSeatPlayer.seat]}
+                  layout="right"
+                  onEditAI={(s) => setEditingAiSeat(s)}
+                />
+              )}
             </div>
           </div>
 
           {/* BOTTOM-LEFT Human Identity Mini Badge inside felt */}
-          <div className="absolute bottom-2.5 left-4 z-20 flex items-center gap-2 px-2.5 py-1 rounded-2xl salon-glass border-amber-300/35">
+          <div
+            className={`absolute z-20 flex items-center salon-glass border-amber-300/35 ${
+              vp.isCompactHeight
+                ? 'bottom-1 left-2 gap-1.5 px-1.5 py-0.5 rounded-xl'
+                : 'bottom-1.5 left-2 md:bottom-2.5 md:left-4 gap-1.5 md:gap-2 px-2 py-1 md:px-2.5 rounded-xl md:rounded-2xl'
+            }`}
+          >
             <div
-              className={`w-10 h-10 rounded-full overflow-hidden border-2 ${
+              className={`${
+                vp.isCompactHeight ? 'w-6 h-6' : 'w-8 h-8 md:w-10 md:h-10'
+              } rounded-full overflow-hidden border-2 shrink-0 ${
                 currentSeat === 0 ? 'border-amber-300 active-turn-ring' : 'border-amber-200/50'
               }`}
             >
               <img src={humanProfile.avatar} alt="你" className="w-full h-full object-cover" />
             </div>
             <div className="leading-tight">
-              <div className="flex items-center gap-1.5">
-                <span className="font-serif-jp font-bold text-xs text-amber-50">你（南家）</span>
+              <div className="flex items-center gap-1">
+                <span className="font-serif-jp font-bold text-[10px] md:text-xs text-amber-50">
+                  你{!vp.isCompactHeight && <span className="hidden sm:inline">（南家）</span>}
+                </span>
                 {state.gameId === 'doudizhu' && state.landlordSeat === 0 && (
                   <span className="px-1.5 py-0.5 rounded-full bg-amber-400/25 text-amber-200 text-[9px] font-black inline-flex items-center gap-0.5">
                     <Crown className="w-2.5 h-2.5" />
@@ -1802,7 +1904,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   </span>
                 )}
               </div>
-              <div className="text-[11px] text-amber-200/80">
+              <div className="text-[10px] md:text-[11px] text-amber-200/80">
                 手牌 <strong className="text-amber-300">{state.hands[0].length}</strong> 张
               </div>
             </div>
@@ -1927,11 +2029,11 @@ export const GameTable: React.FC<GameTableProps> = ({
       {editingAiPlayer && editingAiPlayer.aiConfig && (
         <div
           onClick={() => setEditingAiSeat(null)}
-          className="fixed inset-0 z-[65] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[65] bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 md:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-[380px] rounded-2xl salon-glass border-amber-300/55 p-5 shadow-2xl space-y-4"
+            className="w-[min(380px,calc(100vw-24px))] max-h-[90dvh] overflow-y-auto rounded-2xl salon-glass border-amber-300/55 p-4 md:p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -2038,8 +2140,8 @@ export const GameTable: React.FC<GameTableProps> = ({
 
       {/* ===== ROUND OVER SETTLEMENT SCROLL ===== */}
       {state.phase === 'round_over' && state.roundResult && (
-        <div className="fixed inset-0 z-[60] bg-black/72 backdrop-blur-sm flex items-center justify-center p-6">
-          <div className="w-full max-w-[540px] rounded-3xl salon-glass border-amber-300/60 p-7 shadow-2xl flex flex-col items-center text-center gap-4">
+        <div className="fixed inset-0 z-[60] bg-black/72 backdrop-blur-sm flex items-center justify-center p-3 md:p-6">
+          <div className="w-full max-w-[540px] max-h-[90dvh] overflow-y-auto rounded-2xl md:rounded-3xl salon-glass border-amber-300/60 p-5 md:p-7 shadow-2xl flex flex-col items-center text-center gap-3 md:gap-4">
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-300 via-amber-400 to-rose-400 flex items-center justify-center shadow-[0_0_32px_rgba(245,180,90,0.6)]">
               <Trophy className="w-9 h-9 text-[#1c1005]" />
             </div>

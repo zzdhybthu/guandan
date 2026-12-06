@@ -13,6 +13,7 @@ interface SeatPanelProps {
   roleTone?: 'gold' | 'teal' | 'rose' | 'violet';
   quote?: string | null;
   layout: 'top' | 'left' | 'right';
+  compact?: boolean;
   onEditAI?: (seat: number) => void;
 }
 
@@ -32,6 +33,7 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
   roleTone = 'gold',
   quote,
   layout,
+  compact = false,
   onEditAI,
 }) => {
   const char = CHARACTERS[player.characterId];
@@ -40,6 +42,82 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
   const fanCards = Math.min(5, Math.max(0, Math.ceil(cardCount / 5)));
 
   const isHorizontal = layout === 'top';
+
+  if (compact) {
+    return (
+      <div className="relative flex flex-row items-center select-none">
+        {quote && (
+          <div
+            className={`absolute z-40 pointer-events-none px-2 py-0.5 rounded-lg salon-glass border-amber-300/50 text-amber-50 text-[10px] font-medium shadow-xl max-w-[155px] w-max leading-snug ${
+              layout === 'right'
+                ? 'right-full mr-1.5 top-1/2 -translate-y-1/2'
+                : 'left-full ml-1.5 top-1/2 -translate-y-1/2'
+            }`}
+          >
+            「{quote}」
+          </div>
+        )}
+        <div
+          className={`relative flex flex-row items-center gap-1.5 px-2 py-1 rounded-xl salon-glass transition-all duration-200 ${
+            isActiveTurn ? 'active-turn-ring border-amber-300/80' : 'border-amber-300/25'
+          }`}
+        >
+          <div className="relative shrink-0">
+            {isThinking && (
+              <div className="absolute -inset-1 rounded-full border-2 border-dashed border-amber-300/80 animate-spin-slow pointer-events-none" />
+            )}
+            <div
+              className={`relative w-7 h-7 rounded-full overflow-hidden border bg-gradient-to-br ${char.ringBg} ${
+                isActiveTurn ? 'border-amber-300' : 'border-amber-200/45'
+              }`}
+            >
+              <img src={char.avatar} alt={char.name} draggable={false} className="w-full h-full object-cover" />
+            </div>
+            {roleTag && (
+              <div
+                className={`absolute -bottom-1 left-1/2 -translate-x-1/2 px-1 py-0 rounded-full border text-[8px] font-black whitespace-nowrap shadow ${ROLE_TONES[roleTone]}`}
+              >
+                {roleTag}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col items-start min-w-0 leading-tight">
+            <span className="font-serif-jp font-bold text-[10px] text-amber-50 truncate max-w-[66px]">
+              {player.name}
+            </span>
+            {ai && (
+              <button
+                type="button"
+                onClick={() => onEditAI?.(player.seat)}
+                title="点击可实时调整此 AI 的推演步数 N 与视野"
+                className="flex items-center gap-0.5 text-[9px] font-black text-amber-200 hover:text-amber-100 cursor-pointer whitespace-nowrap"
+              >
+                <Brain className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                N={ai.depthN}
+                {isThinking && <span className="text-amber-300 animate-pulse ml-0.5">…</span>}
+              </button>
+            )}
+          </div>
+
+          <div className="pl-1.5 ml-0.5 border-l border-white/10 flex items-baseline gap-0.5 leading-none shrink-0">
+            <span
+              className={`font-display-jp font-black text-xs ${
+                cardCount === 0
+                  ? 'text-emerald-300'
+                  : cardCount <= 3
+                    ? 'text-rose-400 animate-pulse'
+                    : 'text-amber-100'
+              }`}
+            >
+              {cardCount}
+            </span>
+            <span className="text-[8px] text-slate-400">张</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -50,12 +128,12 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
       {/* Speech Bubble */}
       {quote && (
         <div
-          className={`absolute z-40 pointer-events-none px-3 py-1.5 rounded-xl salon-glass border-amber-300/50 text-amber-50 text-xs font-medium shadow-xl max-w-[235px] w-max leading-snug ${
+          className={`absolute z-40 pointer-events-none px-2.5 md:px-3 py-1 md:py-1.5 rounded-xl salon-glass border-amber-300/50 text-amber-50 text-[11px] md:text-xs font-medium shadow-xl max-w-[165px] md:max-w-[235px] w-max leading-snug ${
             layout === 'top'
-              ? 'left-full ml-3 top-1/2 -translate-y-1/2'
+              ? 'left-full ml-2 md:ml-3 top-1/2 -translate-y-1/2'
               : layout === 'left'
-                ? 'left-full ml-2.5 top-2'
-                : 'right-full mr-2.5 top-2'
+                ? 'left-full ml-1.5 md:ml-2.5 top-1 md:top-2'
+                : 'right-full mr-1.5 md:mr-2.5 top-1 md:top-2'
           }`}
         >
           「{quote}」
@@ -65,8 +143,10 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
       {/* Avatar Frame + Info Card */}
       <div
         className={`relative flex ${
-          isHorizontal ? 'flex-row items-center gap-3 px-3.5 py-2' : 'flex-col items-center gap-1 px-2.5 py-2 w-[174px]'
-        } rounded-2xl salon-glass transition-all duration-200 ${
+          isHorizontal
+            ? 'flex-row items-center gap-2 md:gap-3 px-2.5 py-1.5 md:px-3.5 md:py-2'
+            : 'flex-col items-center gap-1 px-1.5 py-1.5 md:px-2.5 md:py-2 w-[78px] md:w-[174px]'
+        } rounded-xl md:rounded-2xl salon-glass transition-all duration-200 ${
           isActiveTurn ? 'active-turn-ring border-amber-300/80' : 'border-amber-300/25'
         }`}
       >
@@ -76,7 +156,9 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
             <div className="absolute -inset-1.5 rounded-full border-2 border-dashed border-amber-300/80 animate-spin-slow pointer-events-none" />
           )}
           <div
-            className={`relative ${isHorizontal ? 'w-14 h-14' : 'w-12 h-12'} rounded-full overflow-hidden border-2 bg-gradient-to-br ${char.ringBg} ${
+            className={`relative ${
+              isHorizontal ? 'w-10 h-10 md:w-14 md:h-14' : 'w-10 h-10 md:w-12 md:h-12'
+            } rounded-full overflow-hidden border-2 bg-gradient-to-br ${char.ringBg} ${
               isActiveTurn ? 'border-amber-300' : 'border-amber-200/45'
             } shadow-lg`}
           >
@@ -112,41 +194,42 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
 
         {/* Name, AI Depth N + Vision Pill, Thinking Status */}
         <div className={`flex flex-col ${isHorizontal ? 'items-start' : 'items-center text-center'} min-w-0`}>
-          <div className="flex items-center gap-1.5">
-            <span className="font-serif-jp font-bold text-sm text-amber-50 truncate">
+          <div className="flex items-center gap-1 md:gap-1.5">
+            <span className="font-serif-jp font-bold text-[11px] md:text-sm text-amber-50 truncate max-w-[68px] md:max-w-none">
               {player.name}
             </span>
-            <span className="text-[10px] text-amber-200/60 hidden sm:inline">{char.title}</span>
+            <span className="text-[10px] text-amber-200/60 hidden md:inline">{char.title}</span>
           </div>
 
           {ai && visionInfo && (
             <button
               type="button"
               onClick={() => onEditAI?.(player.seat)}
-              title="点击可实时调整此 AI 的推演步数 N 与上帝视角"
-              className="mt-1 flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-amber-300/30 hover:border-amber-300/65 transition cursor-pointer group whitespace-nowrap shrink-0"
+              title="点击可实时调整此 AI 的推演步数 N 与视野"
+              className="mt-0.5 md:mt-1 flex items-center gap-0.5 md:gap-1 px-1.5 md:px-2 py-0.5 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-amber-300/30 hover:border-amber-300/65 transition cursor-pointer group whitespace-nowrap shrink-0"
             >
-              <Brain className="w-3 h-3 text-amber-300 shrink-0" />
-              <span className="text-[10px] font-black text-amber-200 whitespace-nowrap">N={ai.depthN}</span>
-              <span className="text-white/25">·</span>
-              <span className={`inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-[1px] rounded whitespace-nowrap ${visionInfo.badgeClass}`}>
+              <Brain className="w-2.5 h-2.5 md:w-3 md:h-3 text-amber-300 shrink-0" />
+              <span className="text-[9px] md:text-[10px] font-black text-amber-200 whitespace-nowrap">N={ai.depthN}</span>
+              <span className="hidden md:inline text-white/25">·</span>
+              <span className={`hidden md:inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-[1px] rounded whitespace-nowrap ${visionInfo.badgeClass}`}>
                 <Eye className="w-2.5 h-2.5 shrink-0" />
                 {visionInfo.short}
               </span>
-              <SlidersHorizontal className="w-2.5 h-2.5 text-slate-400 group-hover:text-amber-300 ml-0.5 shrink-0" />
+              <SlidersHorizontal className="hidden md:inline w-2.5 h-2.5 text-slate-400 group-hover:text-amber-300 ml-0.5 shrink-0" />
             </button>
           )}
 
           {isThinking && (
-            <div className="mt-1 text-[10px] text-amber-300 font-semibold tracking-wider animate-pulse">
-              推演 {ai?.depthN ?? 2} 步最优解中…
+            <div className="mt-0.5 md:mt-1 text-[9px] md:text-[10px] text-amber-300 font-semibold tracking-wider animate-pulse">
+              <span className="hidden md:inline">推演 {ai?.depthN ?? 2} 步最优解中…</span>
+              <span className="md:hidden">思考中…</span>
             </div>
           )}
         </div>
 
         {/* Remaining Cards Mini Fan + Counter */}
-        <div className={`flex items-center gap-1.5 ${isHorizontal ? 'ml-1 pl-2.5 border-l border-white/10' : 'mt-0.5'}`}>
-          <div className="relative flex items-center h-[38px]" style={{ width: `${Math.max(24, 22 + fanCards * 5)}px` }}>
+        <div className={`flex items-center gap-1.5 ${isHorizontal ? 'ml-1 pl-2 md:pl-2.5 border-l border-white/10' : 'mt-0.5'}`}>
+          <div className="hidden md:flex relative items-center h-[38px]" style={{ width: `${Math.max(24, 22 + fanCards * 5)}px` }}>
             {Array.from({ length: fanCards }).map((_, i) => (
               <div
                 key={i}
@@ -157,9 +240,9 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
               </div>
             ))}
           </div>
-          <div className="flex flex-col items-center leading-none">
+          <div className="flex flex-row md:flex-col items-baseline md:items-center gap-0.5 md:gap-0 leading-none">
             <span
-              className={`font-display-jp font-black text-lg ${
+              className={`font-display-jp font-black text-sm md:text-lg ${
                 cardCount === 0
                   ? 'text-emerald-300'
                   : cardCount <= 3
@@ -169,7 +252,7 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
             >
               {cardCount}
             </span>
-            <span className="text-[9px] text-slate-400">余牌</span>
+            <span className="text-[9px] text-slate-400">张</span>
           </div>
         </div>
       </div>

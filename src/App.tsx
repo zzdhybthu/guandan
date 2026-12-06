@@ -42,7 +42,7 @@ export function App() {
   };
 
   return (
-    <div className="w-screen h-screen overflow-hidden relative bg-[#0b0f1d]">
+    <div className="w-screen h-[100dvh] overflow-hidden relative bg-[#0b0f1d] touch-manipulation">
       <SakuraPetals count={screen === 'lobby' ? 14 : 7} />
 
       {screen === 'lobby' ? (
