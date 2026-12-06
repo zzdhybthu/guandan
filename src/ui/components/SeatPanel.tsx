@@ -1,0 +1,178 @@
+import React from 'react';
+import { AISeatConfig, PlayerMeta, VisionMode } from '../../engine/core/types';
+import { CHARACTERS, VISION_LABELS } from '../characters';
+import { CardBack } from './CardBack';
+import { Brain, Crown, Eye, Shield, SlidersHorizontal } from 'lucide-react';
+
+interface SeatPanelProps {
+  player: PlayerMeta;
+  cardCount: number;
+  isActiveTurn: boolean;
+  isThinking?: boolean;
+  roleTag?: string; // e.g., '地主' | '农民' | '庄家' | '搭档' | '头游'
+  roleTone?: 'gold' | 'teal' | 'rose' | 'violet';
+  quote?: string | null;
+  layout: 'top' | 'left' | 'right';
+  onEditAI?: (seat: number) => void;
+}
+
+const ROLE_TONES: Record<NonNullable<SeatPanelProps['roleTone']>, string> = {
+  gold: 'bg-amber-400/25 text-amber-200 border-amber-300/60',
+  teal: 'bg-teal-400/22 text-teal-200 border-teal-300/50',
+  rose: 'bg-rose-500/25 text-rose-200 border-rose-400/55',
+  violet: 'bg-violet-500/25 text-violet-200 border-violet-300/55',
+};
+
+export const SeatPanel: React.FC<SeatPanelProps> = ({
+  player,
+  cardCount,
+  isActiveTurn,
+  isThinking = false,
+  roleTag,
+  roleTone = 'gold',
+  quote,
+  layout,
+  onEditAI,
+}) => {
+  const char = CHARACTERS[player.characterId];
+  const ai = player.aiConfig as AISeatConfig | undefined;
+  const visionInfo = ai ? VISION_LABELS[ai.vision as VisionMode] : null;
+  const fanCards = Math.min(5, Math.max(0, Math.ceil(cardCount / 5)));
+
+  const isHorizontal = layout === 'top';
+
+  return (
+    <div
+      className={`relative flex ${
+        isHorizontal ? 'flex-row items-center gap-3.5' : 'flex-col items-center gap-2'
+      } select-none`}
+    >
+      {/* Speech Bubble */}
+      {quote && (
+        <div
+          className={`absolute z-40 pointer-events-none px-3 py-1.5 rounded-xl salon-glass border-amber-300/50 text-amber-50 text-xs font-medium shadow-xl max-w-[235px] w-max leading-snug ${
+            layout === 'top'
+              ? 'left-full ml-3 top-1/2 -translate-y-1/2'
+              : layout === 'left'
+                ? 'left-full ml-2.5 top-2'
+                : 'right-full mr-2.5 top-2'
+          }`}
+        >
+          「{quote}」
+        </div>
+      )}
+
+      {/* Avatar Frame + Info Card */}
+      <div
+        className={`relative flex ${
+          isHorizontal ? 'flex-row items-center gap-3 px-3.5 py-2' : 'flex-col items-center gap-1 px-2.5 py-2 w-[174px]'
+        } rounded-2xl salon-glass transition-all duration-200 ${
+          isActiveTurn ? 'active-turn-ring border-amber-300/80' : 'border-amber-300/25'
+        }`}
+      >
+        {/* Portrait */}
+        <div className="relative shrink-0">
+          {isThinking && (
+            <div className="absolute -inset-1.5 rounded-full border-2 border-dashed border-amber-300/80 animate-spin-slow pointer-events-none" />
+          )}
+          <div
+            className={`relative ${isHorizontal ? 'w-14 h-14' : 'w-12 h-12'} rounded-full overflow-hidden border-2 bg-gradient-to-br ${char.ringBg} ${
+              isActiveTurn ? 'border-amber-300' : 'border-amber-200/45'
+            } shadow-lg`}
+          >
+            <img
+              src={char.avatar}
+              alt={char.name}
+              draggable={false}
+              className="w-full h-full object-cover"
+            />
+          </div>
+
+          {/* Role Crown / Badge on portrait corner */}
+          {roleTag && (
+            <div
+              className={`absolute -bottom-1 left-1/2 -translate-x-1/2 px-2 py-[1px] rounded-full border text-[10px] font-black whitespace-nowrap shadow ${ROLE_TONES[roleTone]}`}
+            >
+              {roleTag === '地主' || roleTag === '庄家' ? (
+                <span className="inline-flex items-center gap-0.5">
+                  <Crown className="w-2.5 h-2.5" />
+                  {roleTag}
+                </span>
+              ) : roleTag === '搭档' ? (
+                <span className="inline-flex items-center gap-0.5">
+                  <Shield className="w-2.5 h-2.5" />
+                  {roleTag}
+                </span>
+              ) : (
+                roleTag
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Name, AI Depth N + Vision Pill, Thinking Status */}
+        <div className={`flex flex-col ${isHorizontal ? 'items-start' : 'items-center text-center'} min-w-0`}>
+          <div className="flex items-center gap-1.5">
+            <span className="font-serif-jp font-bold text-sm text-amber-50 truncate">
+              {player.name}
+            </span>
+            <span className="text-[10px] text-amber-200/60 hidden sm:inline">{char.title}</span>
+          </div>
+
+          {ai && visionInfo && (
+            <button
+              type="button"
+              onClick={() => onEditAI?.(player.seat)}
+              title="点击可实时调整此 AI 的推演步数 N 与上帝视角"
+              className="mt-1 flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-amber-300/30 hover:border-amber-300/65 transition cursor-pointer group whitespace-nowrap shrink-0"
+            >
+              <Brain className="w-3 h-3 text-amber-300 shrink-0" />
+              <span className="text-[10px] font-black text-amber-200 whitespace-nowrap">N={ai.depthN}</span>
+              <span className="text-white/25">·</span>
+              <span className={`inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-[1px] rounded whitespace-nowrap ${visionInfo.badgeClass}`}>
+                <Eye className="w-2.5 h-2.5 shrink-0" />
+                {visionInfo.short}
+              </span>
+              <SlidersHorizontal className="w-2.5 h-2.5 text-slate-400 group-hover:text-amber-300 ml-0.5 shrink-0" />
+            </button>
+          )}
+
+          {isThinking && (
+            <div className="mt-1 text-[10px] text-amber-300 font-semibold tracking-wider animate-pulse">
+              推演 {ai?.depthN ?? 2} 步最优解中…
+            </div>
+          )}
+        </div>
+
+        {/* Remaining Cards Mini Fan + Counter */}
+        <div className={`flex items-center gap-1.5 ${isHorizontal ? 'ml-1 pl-2.5 border-l border-white/10' : 'mt-0.5'}`}>
+          <div className="relative flex items-center h-[38px]" style={{ width: `${Math.max(24, 22 + fanCards * 5)}px` }}>
+            {Array.from({ length: fanCards }).map((_, i) => (
+              <div
+                key={i}
+                style={{ left: `${i * 5}px`, zIndex: i }}
+                className="absolute top-0"
+              >
+                <CardBack size="xs" className="!w-[24px] !h-[35px] !rounded-[3px]" />
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-col items-center leading-none">
+            <span
+              className={`font-display-jp font-black text-lg ${
+                cardCount === 0
+                  ? 'text-emerald-300'
+                  : cardCount <= 3
+                    ? 'text-rose-400 animate-pulse'
+                    : 'text-amber-100'
+              }`}
+            >
+              {cardCount}
+            </span>
+            <span className="text-[9px] text-slate-400">余牌</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

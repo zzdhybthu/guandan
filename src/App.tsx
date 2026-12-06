@@ -1,0 +1,97 @@
+import React, { useState } from 'react';
+import { GameConfig } from './engine/core/types';
+import { CareerStats, loadCareerStats } from './engine/core/stats';
+import { soundEngine } from './audio/soundEngine';
+import { SakuraPetals } from './ui/components/SakuraPetals';
+import { LobbyScreen } from './ui/components/LobbyScreen';
+import { GameTable } from './ui/components/GameTable';
+import { RulesModal } from './ui/components/RulesModal';
+import { ElementGalleryModal } from './ui/components/ElementGalleryModal';
+
+const INITIAL_CONFIG: GameConfig = {
+  gameId: 'guandan',
+  startingLevel: 2,
+  enableTribute: true,
+  hintConfig: { depthN: 8, vision: 'none' },
+  aiConfigs: [
+    { seatIndex: 1, name: '苍月 凛', characterId: 'rin', depthN: 8, vision: 'none' },
+    { seatIndex: 2, name: '白羽 澪', characterId: 'mio', depthN: 12, vision: 'teammate' },
+    { seatIndex: 3, name: '黑崎 岚', characterId: 'ren', depthN: 8, vision: 'none' },
+  ],
+};
+
+export function App() {
+  const [screen, setScreen] = useState<'lobby' | 'table'>('lobby');
+  const [config, setConfig] = useState<GameConfig>(INITIAL_CONFIG);
+  const [career, setCareer] = useState<CareerStats>(() => loadCareerStats());
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
+  const [bgmOn, setBgmOn] = useState<boolean>(() => soundEngine.isBgmEnabled());
+
+  const handleToggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    soundEngine.setMuted(next);
+  };
+
+  const handleToggleBgm = () => {
+    const next = !bgmOn;
+    setBgmOn(next);
+    soundEngine.setBgmEnabled(next);
+  };
+
+  return (
+    <div className="w-screen h-screen overflow-hidden relative bg-[#0b0f1d]">
+      <SakuraPetals count={screen === 'lobby' ? 14 : 7} />
+
+      {screen === 'lobby' ? (
+        <LobbyScreen
+          config={config}
+          career={career}
+          onConfigChange={setConfig}
+          onStartGame={() => {
+            soundEngine.playChime();
+            if (bgmOn && !muted) soundEngine.startBgmLoop();
+            setScreen('table');
+          }}
+          onOpenRules={() => setRulesOpen(true)}
+          onOpenGallery={() => setGalleryOpen(true)}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          bgmOn={bgmOn}
+          onToggleBgm={handleToggleBgm}
+        />
+      ) : (
+        <GameTable
+          config={config}
+          onUpdateConfig={setConfig}
+          onBackToLobby={() => {
+            setCareer(loadCareerStats());
+            setScreen('lobby');
+          }}
+          onOpenRules={() => setRulesOpen(true)}
+          onOpenGallery={() => setGalleryOpen(true)}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          bgmOn={bgmOn}
+          onToggleBgm={handleToggleBgm}
+          onCareerUpdated={() => setCareer(loadCareerStats())}
+        />
+      )}
+
+      <RulesModal
+        open={rulesOpen}
+        defaultTab={config.gameId}
+        onClose={() => setRulesOpen(false)}
+      />
+
+      <ElementGalleryModal
+        open={galleryOpen}
+        onClose={() => setGalleryOpen(false)}
+      />
+    </div>
+  );
+}
+
+export default App;

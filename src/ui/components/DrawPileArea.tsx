@@ -1,0 +1,223 @@
+import React from 'react';
+import { Card, RANK_LABELS, SUIT_NAMES_ZH, SUIT_SYMBOLS } from '../../engine/core/types';
+import { BashifenDeclaration } from '../../engine/games/bashifen/types';
+import { CardBack } from './CardBack';
+import { PlayingCard, PlayingCardBadges } from './PlayingCard';
+import { FastForward, Hand, Pause, Sparkles, Wand2 } from 'lucide-react';
+
+interface DrawPileAreaProps {
+  remainingInPile: number;
+  totalPerPlayer: number;
+  humanCount: number;
+  isHumanDrawTurn: boolean;
+  pendingDraw: Card | null;
+  pendingBadges?: PlayingCardBadges;
+  /** Auto-flip top card automatically (player still manually chooses where to insert!) */
+  autoFlipOn: boolean;
+  /** One-click smooth rapid 1-by-1 auto-dealing for all remaining cards */
+  autoDealOn: boolean;
+  onDrawClick: () => void;
+  onStartDragDraw: (e: React.PointerEvent) => void;
+  onStartDragPending: (e: React.PointerEvent) => void;
+  onPlacePendingSorted: () => void;
+  onPlacePendingAtCursor: () => void;
+  onToggleAutoFlip: () => void;
+  onToggleAutoDeal: () => void;
+  /** Bashifen only: available trump declarations during drawing */
+  bashifenDeclarations?: BashifenDeclaration[];
+  currentBashifenDecl?: BashifenDeclaration | null;
+  bashifenLevel?: number;
+  onDeclareTrump?: (decl: BashifenDeclaration) => void;
+}
+
+export const DrawPileArea: React.FC<DrawPileAreaProps> = ({
+  remainingInPile,
+  totalPerPlayer,
+  humanCount,
+  isHumanDrawTurn,
+  pendingDraw,
+  pendingBadges,
+  autoFlipOn,
+  autoDealOn,
+  onDrawClick,
+  onStartDragDraw,
+  onStartDragPending,
+  onPlacePendingSorted,
+  onPlacePendingAtCursor,
+  onToggleAutoFlip,
+  onToggleAutoDeal,
+  bashifenDeclarations = [],
+  currentBashifenDecl,
+  bashifenLevel,
+  onDeclareTrump,
+}) => {
+  const layers = Math.max(1, Math.min(7, Math.ceil(remainingInPile / 15)));
+
+  return (
+    <div className="relative flex flex-col items-center justify-center gap-2.5 z-20 select-none">
+      {/* Main Row: 3D Deck + Pending Drawn Card Pedestal */}
+      <div className="flex items-center gap-7">
+        {/* 3D Draw Pile */}
+        <div className="flex flex-col items-center">
+          <div
+            onClick={() => {
+              if (isHumanDrawTurn && !pendingDraw) onDrawClick();
+              else if (pendingDraw) onPlacePendingAtCursor();
+            }}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              if (isHumanDrawTurn && !pendingDraw) {
+                onStartDragDraw(e);
+              }
+            }}
+            className={`relative w-[128px] h-[182px] flex items-center justify-center ${
+              isHumanDrawTurn && !pendingDraw
+                ? 'cursor-grab active:cursor-grabbing group'
+                : pendingDraw
+                  ? 'cursor-pointer'
+                  : 'opacity-85'
+            }`}
+            title={isHumanDrawTurn ? '点击摸牌，或直接拖向手牌插入指定位置（Space 摸牌）' : '等待他家摸牌'}
+          >
+            {Array.from({ length: layers }).map((_, i) => (
+              <div
+                key={i}
+                style={{
+                  transform: `translate(${(layers - 1 - i) * 1.6}px, ${(layers - 1 - i) * 1.8}px)`,
+                }}
+                className="absolute inset-0 flex items-center justify-center"
+              >
+                <CardBack
+                  size="lg"
+                  className={
+                    i === layers - 1 && isHumanDrawTurn && !pendingDraw
+                      ? 'ring-2 ring-amber-300/90 shadow-[0_0_28px_rgba(244,198,108,0.55)] group-hover:-translate-y-1.5 transition-transform duration-150'
+                      : ''
+                  }
+                />
+              </div>
+            ))}
+
+            <div className="absolute -top-3 -right-3 z-10 px-2.5 py-0.5 rounded-full salon-glass border-amber-300/50 text-amber-200 text-xs font-bold shadow-lg">
+              余 {remainingInPile} 张
+            </div>
+
+            {isHumanDrawTurn && !pendingDraw && !autoDealOn && (
+              <div className="absolute -bottom-3 z-10 px-3 py-1 rounded-full bg-gradient-to-r from-amber-500 to-rose-500 text-[#140e07] text-[11px] font-black tracking-wide shadow-lg whitespace-nowrap flex items-center gap-1 animate-bounce">
+                <Hand className="w-3 h-3" />
+                点击 / 拖出摸牌
+              </div>
+            )}
+          </div>
+
+          <div className="mt-3.5 text-xs text-amber-100/75 tracking-wide">
+            已摸 <span className="text-amber-300 font-bold">{humanCount}</span> / {totalPerPlayer} 张
+          </div>
+        </div>
+
+        {/* Pending Drawn Card Staging Pedestal */}
+        {pendingDraw && (
+          <div className="flex flex-col items-center gap-2 px-5 py-3 rounded-2xl salon-glass border-amber-300/55 shadow-[0_0_32px_rgba(244,198,108,0.28)]">
+            <div className="text-[11px] font-bold tracking-wider text-amber-300 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              新牌已翻开
+            </div>
+
+            <div
+              onPointerDown={(e) => {
+                if (e.button === 0) onStartDragPending(e);
+              }}
+              className="cursor-grab active:cursor-grabbing hover:scale-105 transition-transform"
+            >
+              <PlayingCard
+                card={pendingDraw}
+                size="lg"
+                badges={pendingBadges}
+                className="animate-draw-flip ring-2 ring-amber-300/80 shadow-[0_12px_28px_rgba(244,198,108,0.35)]"
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onPlacePendingAtCursor}
+                className="px-3 py-1 rounded-lg bg-amber-400/22 hover:bg-amber-400/35 border border-amber-300/50 text-amber-100 text-xs font-semibold transition cursor-pointer"
+                title="插入当前选定位置（Enter / Space）"
+              >
+                插入选位 (Enter)
+              </button>
+              <button
+                type="button"
+                onClick={onPlacePendingSorted}
+                className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-slate-100 text-xs font-medium transition cursor-pointer"
+                title="按点数顺序自动插入（I / S）"
+              >
+                顺位插入 (I)
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Bashifen live 亮主 / 反主 action strip during drawing */}
+      {bashifenDeclarations.length > 0 && onDeclareTrump && (
+        <div className="flex items-center gap-2 px-4 py-1.5 rounded-xl salon-glass border-rose-300/50 shadow-lg">
+          <span className="text-xs font-bold text-amber-200 mr-1">
+            {currentBashifenDecl ? '可反主：' : '可亮主：'}
+          </span>
+          {bashifenDeclarations.map((decl, i) => {
+            const label =
+              decl.suit === 'joker'
+                ? decl.strength === 4
+                  ? '双大王 · 无主'
+                  : '双小王 · 无主'
+                : `${SUIT_SYMBOLS[decl.suit]}${SUIT_NAMES_ZH[decl.suit]}${
+                    decl.strength === 2 ? '（一对加固/反主）' : ''
+                  } · ${RANK_LABELS[(bashifenLevel ?? 2) as keyof typeof RANK_LABELS]}`;
+            return (
+              <button
+                key={`${decl.suit}-${decl.strength}-${i}`}
+                type="button"
+                onClick={() => onDeclareTrump(decl)}
+                className="px-3 py-1 rounded-lg bg-gradient-to-r from-rose-500/85 to-amber-500/85 hover:from-rose-400 hover:to-amber-400 text-white text-xs font-bold shadow transition cursor-pointer"
+              >
+                [{i + 1}] {currentBashifenDecl ? '反主' : '亮主'} {label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Redesigned Drawing Mode Controls: 自动翻牌 (auto-flip, manual place) + 一键发牌 (brisk paced 1-by-1 deal) */}
+      <div className="flex items-center gap-2.5 text-[11px]">
+        <button
+          type="button"
+          onClick={onToggleAutoFlip}
+          title="开启后轮到你摸牌时自动翻开牌堆顶牌，仍由你手动决定插入手牌位置（快捷键 A）"
+          className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full border transition cursor-pointer ${
+            autoFlipOn
+              ? 'bg-sky-400/25 border-sky-300/65 text-sky-100 font-bold shadow'
+              : 'bg-slate-900/55 border-white/15 text-slate-300 hover:bg-slate-800/75'
+          }`}
+        >
+          <Wand2 className="w-3 h-3" />
+          {autoFlipOn ? '自动翻牌：开 (A)' : '自动翻牌 (A)'}
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleAutoDeal}
+          title="逐张流畅自动发完剩余手牌并顺位归入（再次点击可随时暂停恢复手动）"
+          className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full border transition cursor-pointer ${
+            autoDealOn
+              ? 'bg-amber-400/25 border-amber-300/65 text-amber-100 font-bold shadow'
+              : 'bg-slate-900/55 border-white/15 text-slate-300 hover:text-amber-100 hover:bg-slate-800/75'
+          }`}
+        >
+          {autoDealOn ? <Pause className="w-3 h-3" /> : <FastForward className="w-3 h-3" />}
+          {autoDealOn ? '暂停一键发牌' : '一键发牌'}
+        </button>
+      </div>
+    </div>
+  );
+};

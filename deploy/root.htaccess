@@ -1,0 +1,11 @@
+RewriteEngine On
+
+# Force HTTPS on g.ziyic941.shop
+RewriteCond %{HTTPS} !=on
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+
+# Redirect root domain (g.ziyic941.shop / g.ziyic941.shop/) to /poker/
+RewriteRule ^$ /poker/ [R=302,L]
+
+# Normalize /poker -> /poker/
+RewriteRule ^poker$ /poker/ [R=301,L]
