@@ -132,10 +132,23 @@ class ParallelAIClient {
     const workers = this.ensurePool(this.getTargetPoolSize());
     const numWorkers = workers.length;
 
+    const isSetupRoot =
+      orderedRoot[0].type === 'return_tribute' ||
+      orderedRoot[0].type === 'tribute' ||
+      orderedRoot[0].type === 'bury' ||
+      orderedRoot[0].type === 'bid';
+    const isParallelISMCTS =
+      plugin.id !== 'bashifen' &&
+      vision !== 'all' &&
+      !isSetupRoot &&
+      depthN >= 4 &&
+      orderedRoot.length > 10;
+
     // Build parallel shards:
     // - If vision === 'all' (1 exact world): split root candidates round-robin across ALL workers!
-    // - If vision !== 'all' (K belief worlds): if K >= numWorkers, assign worlds in parallel;
-    //   otherwise split (world × root subset) across all workers!
+    // - If partial-info SO-ISMCTS: run 1 independent SO-ISMCTS tree per CPU worker in parallel (Root Parallelization!)
+    //   so all workers run simultaneously for the full budget and merge visit-weighted statistics!
+    // - Otherwise (small N, endgames, setup moves): fan out K belief worlds across workers!
     const shards: Array<{ worker: Worker; spec: ShardWorkSpec }> = [];
 
     if (vision === 'all') {
@@ -155,6 +168,22 @@ class ParallelAIClient {
           },
         });
       });
+    } else if (isParallelISMCTS) {
+      const allIndices = orderedRoot.map((_, idx) => idx);
+      for (let wIdx = 0; wIdx < numWorkers; wIdx++) {
+        const seed =
+          options.baseSeed !== undefined ? options.baseSeed + wIdx * 7919 : cryptoRandomInt(0x7fffffff);
+        shards.push({
+          worker: workers[wIdx],
+          spec: {
+            worldSeed: seed,
+            rootMoveIndices: allIndices,
+            depthN,
+            vision,
+            timeBudgetMs: totalBudgetMs,
+          },
+        });
+      }
     } else {
       const allIndices = orderedRoot.map((_, idx) => idx);
       for (let d = 0; d < numDets; d++) {
@@ -186,9 +215,11 @@ class ParallelAIClient {
       ),
     );
 
-    const sums = new Array<number>(orderedRoot.length).fill(0);
+    const weightedSums = new Array<number>(orderedRoot.length).fill(0);
+    const totalWeights = new Array<number>(orderedRoot.length).fill(0);
     const counts = new Array<number>(orderedRoot.length).fill(0);
     let totalNodes = 0;
+    let totalDets = 0;
     let minAchievedDepth = depthN;
     let anyApprox = false;
 
@@ -196,10 +227,13 @@ class ParallelAIClient {
       if (r.kind !== 'shard' || !r.shardResult) continue;
       const sr: ShardWorkResult = r.shardResult;
       totalNodes += sr.nodesSearched;
+      totalDets += sr.determinizations ?? 1;
       minAchievedDepth = Math.min(minAchievedDepth, sr.achievedDepth);
       if (sr.usedApprox) anyApprox = true;
       for (const item of sr.scoresByIndex) {
-        sums[item.index] += item.score;
+        const w = item.visits ?? 1;
+        weightedSums[item.index] += item.score * w;
+        totalWeights[item.index] += w;
         counts[item.index]++;
       }
     }
@@ -209,7 +243,7 @@ class ParallelAIClient {
       move,
       moveKey: getMoveKey(move),
       coverage: counts[idx],
-      avgScore: counts[idx] > 0 ? sums[idx] / counts[idx] : -Infinity,
+      avgScore: totalWeights[idx] > 0 ? weightedSums[idx] / totalWeights[idx] : -Infinity,
     }));
     // Require full cross-world coverage first so partial-coverage survivor bias is impossible!
     ranked.sort((a, b) => {
@@ -230,7 +264,7 @@ class ParallelAIClient {
         workersUsed: Math.min(numWorkers, shards.length),
         searchMode: anyApprox ? 'parallel-approx' : 'parallel-exact',
         nodesSearched: totalNodes,
-        determinizations: numDets,
+        determinizations: isParallelISMCTS ? totalDets : numDets,
         score: Math.round(chosen.avgScore * 10) / 10,
         elapsedMs: Math.max(1, Math.round(performance.now() - startTime)),
         chosenLabel: chosen.move.label,

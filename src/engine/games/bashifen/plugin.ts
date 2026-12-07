@@ -765,21 +765,23 @@ export const BashifenPlugin: GamePlugin<BashifenState> = {
     const myTeam = move.seat % 2;
 
     if (isLead) {
-      // Leading Aces, pairs, or tractors scores high
+      // Leading Aces, pairs, or tractors scores high; avoid leading unprotected point cards (5/10/K)!
       const lenBonus = cards.length * 12;
-      const highBonus = cards.some((c) => c.rank === 14) ? 20 : 0;
-      return 50 + lenBonus + highBonus - pts;
+      const highBonus = cards.some((c) => c.rank === 14 && !isTrumpCard(c, state.currentLevel, state.trumpSuit)) ? 22 : 0;
+      return 52 + lenBonus + highBonus - pts * 2.5;
     }
 
-    // Check who is currently winning the trick
+    // Check who is currently winning the trick and how many points are on the table!
     const winIdx = determineBashifenTrickWinner(state.currentTrick);
     const curWinner = state.currentTrick[winIdx].seat;
+    const trickPts = sumPoints(state.currentTrick.flatMap((p) => p.cards));
     const teammateWinning = curWinner % 2 === myTeam;
     if (teammateWinning) {
-      // Feed points to winning teammate (if defenders, or save points if banker)
-      return 60 + (myTeam !== bankerTeam ? pts * 4 : -pts * 2);
+      // Feed points to winning teammate (if defenders, or save points / dump low non-points if banker)
+      return 64 + (myTeam !== bankerTeam ? pts * 5 : -pts * 2.5);
     }
     const isRuff = Boolean(move.meta?.isRuff);
-    return (isRuff ? 75 : 55) - pts * 3;
+    // Reward ruffing / beating when trick already holds points; strictly penalize feeding points to enemy!
+    return (isRuff ? 76 + trickPts * 1.8 : 54) - pts * 4.5;
   },
 };

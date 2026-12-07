@@ -360,7 +360,9 @@ if (process.argv.includes('--worker')) {
 async function main() {
   const tStart = performance.now();
   const pairsPerPoint = Number(process.env.BENCH_PAIRS ?? 10); // 10 mirrored pairs = 20 games per point!
-  const gamesList: GameId[] = ['guandan', 'doudizhu', 'bashifen'];
+  const gamesList: GameId[] = process.env.BENCH_GAMES
+    ? (process.env.BENCH_GAMES.split(',') as GameId[])
+    : ['guandan', 'doudizhu', 'bashifen'];
   const depths = [1, 2, 4, 8, 16, 48, 120];
   const visions: VisionMode[] = ['none', 'teammate', 'all'];
 

@@ -661,19 +661,24 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
         if (
           state.tableCombo.bombPower > 0 ||
           state.tableCombo.cardCount >= 2 ||
-          state.tableCombo.mainValue >= 12 ||
-          partnerCards <= 5
+          state.tableCombo.mainValue >= 11 ||
+          partnerCards <= 8
         ) {
-          return 90;
+          return 94;
         }
-        return 54;
+        return 58;
       }
       return 32;
     }
     const combo = move.meta?.combo as DdzCombo | undefined;
     if (!combo) return 50;
-    const myCards = state.hands[move.seat].length;
+    const hand = state.hands[move.seat];
+    const myCards = hand.length;
     if (move.cards && move.cards.length === myCards) return 1000;
+
+    // Count rank multiplicities so playouts NEVER recklessly dismantle 4+ bombs (e.g. via 四带二!)
+    const rankCounts = new Map<number, number>();
+    for (const c of hand) rankCounts.set(c.rank, (rankCounts.get(c.rank) ?? 0) + 1);
 
     const myTeam = state.players[move.seat].team;
     const enemyUrgent = [0, 1, 2, 3].some(
@@ -693,8 +698,39 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
       }
       return 18 - combo.bombPower * 0.8;
     }
-    if (state.tableCombo === null) return 64 + combo.cardCount * 6 - combo.mainValue * 1.4;
-    if (enemyUrgent && combo.type === 'single') return 74 + combo.mainValue * 1.2;
-    return 72 - combo.mainValue * 1.8 + combo.cardCount * 3;
+
+    // Structural integrity penalties (critical for strong playouts & priors!)
+    let penalty = 0;
+    const cardsUsed = move.cards ?? [];
+    if (cardsUsed.some((c) => (rankCounts.get(c.rank) ?? 0) >= 4)) {
+      // Never tear apart a 4..8-card bomb to play 四带二 / straight / single unless endgame sprint!
+      penalty += myCards <= 9 ? 20 : 55;
+    }
+    if (combo.type === 'four_two_singles' || combo.type === 'four_two_pairs') {
+      penalty += myCards <= 10 ? 10 : 35;
+    }
+    if (combo.type === 'single' && myCards > 6 && cardsUsed.length === 1) {
+      const cnt = rankCounts.get(cardsUsed[0].rank) ?? 1;
+      if (cnt === 2) penalty += 16;
+      else if (cnt === 3) penalty += 24;
+    }
+    if (combo.type === 'pair' && myCards > 6 && cardsUsed.length === 2) {
+      if ((rankCounts.get(cardsUsed[0].rank) ?? 2) === 3) penalty += 14;
+    }
+
+    if (state.tableCombo === null) {
+      // Peasant 顶牌 (blocking): when Landlord sits immediately next and is low on cards, avoid feeding tiny singles!
+      const nextSeat = (move.seat + 1) % 4;
+      const landlordNextUrgent =
+        myTeam === 0 &&
+        state.landlordSeat === nextSeat &&
+        state.hands[nextSeat].length <= 6;
+      if (landlordNextUrgent && combo.type === 'single') {
+        return 60 + combo.mainValue * 1.4 - penalty;
+      }
+      return 64 + combo.cardCount * 5.5 - combo.mainValue * 1.5 - penalty;
+    }
+    if (enemyUrgent && combo.type === 'single') return 74 + combo.mainValue * 1.2 - penalty * 0.5;
+    return 72 - combo.mainValue * 1.8 + combo.cardCount * 3 - penalty;
   },
 };

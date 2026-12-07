@@ -1,6 +1,7 @@
 import { AISearchStats, VisionMode } from '../core/types';
 import { GameMove, GamePlugin } from '../core/registry';
 import { cryptoRandomInt } from '../core/random';
+import { runSOISMCTS } from './ismcts';
 
 export interface SolveOptions {
   depthN: number;         // N-step lookahead depth (1..120)
@@ -24,10 +25,11 @@ export interface ShardWorkSpec {
 }
 
 export interface ShardWorkResult {
-  scoresByIndex: Array<{ index: number; score: number }>;
+  scoresByIndex: Array<{ index: number; score: number; visits?: number }>;
   nodesSearched: number;
   achievedDepth: number;
   usedApprox: boolean;
+  determinizations?: number;
 }
 
 interface TTEntry {
@@ -478,10 +480,48 @@ export function evaluateRootShard<TState>(
   const teams = plugin.getTeams(state);
   const rootTeam = teams[seat];
 
-  const worldState = plugin.createDeterminizedState(state, seat, spec.vision, spec.worldSeed);
   const startNow = performance.now();
   const totalDeadlineMs = startNow + spec.timeBudgetMs;
   const targetDepth = Math.max(1, Math.min(120, Math.round(spec.depthN)));
+
+  const isSetupRoot =
+    orderedRoot.length > 0 &&
+    (orderedRoot[0].type === 'return_tribute' ||
+      orderedRoot[0].type === 'tribute' ||
+      orderedRoot[0].type === 'bury' ||
+      orderedRoot[0].type === 'bid');
+
+  // For partial-information openings & midgames (vision !== 'all', N >= 4, high branching),
+  // use Cowling et al. (2012) Single-Observer IS-MCTS directly!
+  // Eliminates PIMC Strategy Fusion, samples 100s..1000s of fresh belief worlds in ONE shared
+  // information-set tree, and scales monotonically with N & compute budget.
+  // Endgames (orderedRoot.length <= 10), small N <= 3, setup moves, and omniscient `vision === 'all'`
+  // ALWAYS run Phase 1 Strict Exact PVS Alpha-Beta first for 100% mathematical optimality!
+  const useDirectISMCTS =
+    plugin.id !== 'bashifen' &&
+    spec.vision !== 'all' &&
+    !isSetupRoot &&
+    targetDepth >= 4 &&
+    orderedRoot.length > 10;
+
+  if (useDirectISMCTS) {
+    const ismcts = runSOISMCTS(plugin, state, seat, orderedRoot, spec.rootMoveIndices, {
+      depthN: targetDepth,
+      vision: spec.vision,
+      timeBudgetMs: spec.timeBudgetMs,
+      seed: spec.worldSeed,
+      getMoveKey,
+    });
+    return {
+      scoresByIndex: ismcts.scoresByIndex,
+      nodesSearched: ismcts.nodesSearched,
+      achievedDepth: ismcts.achievedDepth,
+      usedApprox: true,
+      determinizations: ismcts.iterations,
+    };
+  }
+
+  const worldState = plugin.createDeterminizedState(state, seat, spec.vision, spec.worldSeed);
 
   // Phase 1: STRICT EXACT Iterative Deepening (d = 1..targetDepth) with isolated exactTT!
   const exactTT = new Map<string, TTEntry>();
@@ -702,8 +742,73 @@ export function solveBestMove<TState>(
     };
   }
 
+  // Check if partial-info midgame/opening should run ONE unified SO-ISMCTS tree across 100s..1000s of
+  // fresh determinizations (zero strategy fusion, strictly monotonic scaling with depthN!)
+  const isSetupRoot =
+    orderedRoot[0].type === 'return_tribute' ||
+    orderedRoot[0].type === 'tribute' ||
+    orderedRoot[0].type === 'bury' ||
+    orderedRoot[0].type === 'bid';
+
+  if (plugin.id !== 'bashifen' && vision !== 'all' && !isSetupRoot && depthN >= 4 && orderedRoot.length > 10) {
+    const worldSeed = options.baseSeed ?? cryptoRandomInt(0x7fffffff);
+    const ismcts = runSOISMCTS(
+      plugin,
+      state,
+      seat,
+      orderedRoot,
+      orderedRoot.map((_, i) => i),
+      {
+        depthN,
+        vision,
+        timeBudgetMs,
+        seed: worldSeed,
+        getMoveKey,
+      },
+    );
+    const scoreByIdx = new Map(ismcts.scoresByIndex.map((s) => [s.index, s]));
+    const ranked = orderedRoot
+      .map((move, idx) => {
+        const entry = scoreByIdx.get(idx);
+        return {
+          move,
+          moveKey: getMoveKey(move),
+          visits: entry?.visits ?? 0,
+          avgScore: entry ? entry.score : -Infinity,
+        };
+      })
+      .sort((a, b) => {
+        const aVis = a.visits > 0 ? 1 : 0;
+        const bVis = b.visits > 0 ? 1 : 0;
+        if (aVis !== bVis) return bVis - aVis;
+        return b.avgScore - a.avgScore;
+      });
+    const chosen = ranked[0];
+    return {
+      move: chosen.move,
+      stats: {
+        seat,
+        depthN,
+        achievedDepth: ismcts.achievedDepth,
+        vision,
+        workersUsed: 1,
+        searchMode: 'parallel-approx',
+        nodesSearched: ismcts.nodesSearched,
+        determinizations: ismcts.iterations,
+        score: Math.round(chosen.avgScore * 10) / 10,
+        elapsedMs: Math.max(1, Math.round(performance.now() - startTime)),
+        chosenLabel: chosen.move.label,
+        topCandidates: ranked.slice(0, 6).map((r) => ({
+          label: r.move.label,
+          score: Math.round(r.avgScore * 10) / 10,
+          moveKey: r.moveKey,
+        })),
+      },
+    };
+  }
+
   // Scale belief world count MONOTONICALLY UP with depthN under partial information
-  // (never fewer worlds for higher N!) to strictly reduce Monte Carlo variance!
+  // (used for exact small N <= 3, endgames <= 10 moves, and pre-play setup moves!)
   const defaultDets = vision === 'all' ? 1 : depthN >= 24 ? 8 : depthN >= 8 ? 6 : 5;
   const numDets = vision === 'all' ? 1 : (options.determinizationCount ?? defaultDets);
   const allIndices = orderedRoot.map((_, i) => i);

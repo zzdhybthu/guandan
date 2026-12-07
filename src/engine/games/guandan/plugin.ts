@@ -810,10 +810,19 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
     const combo = move.meta?.combo as GuandanCombo | undefined;
     if (!combo) return 50;
 
-    const myCards = state.hands[move.seat].length;
+    const hand = state.hands[move.seat];
+    const myCards = hand.length;
     // Immediate finish move is top priority!
     if (move.cards && move.cards.length === myCards) {
       return 1000;
+    }
+
+    // Count non-wildcard rank multiplicities so playouts never break bombs or waste 逢人配 wildcards early!
+    const rankCounts = new Map<number, number>();
+    for (const c of hand) {
+      if (!(c.suit === 'heart' && c.rank === state.currentLevel)) {
+        rankCounts.set(c.rank, (rankCounts.get(c.rank) ?? 0) + 1);
+      }
     }
 
     // Check if an opponent is dangerously close to finishing (<= 5 cards)
@@ -841,15 +850,35 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
       return 18 - combo.bombPower * 0.8;
     }
 
+    // Structural integrity penalties (protect bombs, 逢人配 wildcards, pairs & triples in playouts!)
+    let penalty = 0;
+    const cardsUsed = move.cards ?? [];
+    let wildsUsed = 0;
+    let breaksBomb = false;
+    for (const c of cardsUsed) {
+      if (c.suit === 'heart' && c.rank === state.currentLevel) wildsUsed++;
+      else if ((rankCounts.get(c.rank) ?? 0) >= 4) breaksBomb = true;
+    }
+    if (breaksBomb) penalty += myCards <= 9 ? 20 : 52;
+    if (wildsUsed > 0) penalty += (myCards <= 8 ? 10 : 28) * wildsUsed;
+    if (combo.type === 'single' && myCards > 6 && cardsUsed.length === 1 && wildsUsed === 0) {
+      const cnt = rankCounts.get(cardsUsed[0].rank) ?? 1;
+      if (cnt === 2) penalty += 15;
+      else if (cnt === 3) penalty += 22;
+    }
+    if (combo.type === 'pair' && myCards > 6 && cardsUsed.length === 2 && wildsUsed === 0) {
+      if ((rankCounts.get(cardsUsed[0].rank) ?? 2) === 3) penalty += 14;
+    }
+
     // Free lead: prefer multi-card low-to-mid combos (shedding straights/plates/tubes/full-houses cleanly)
     if (state.tableCombo === null) {
-      return 62 + combo.cardCount * 7 - combo.mainValue * 1.4;
+      return 62 + combo.cardCount * 6.5 - combo.mainValue * 1.4 - penalty;
     }
 
     // Following: prefer smallest winning combo (or high blocking single if enemy urgent)
     if (enemyUrgent && combo.type === 'single') {
-      return 74 + combo.mainValue * 1.2;
+      return 74 + combo.mainValue * 1.2 - penalty * 0.5;
     }
-    return 72 - combo.mainValue * 1.8 + combo.cardCount * 3;
+    return 72 - combo.mainValue * 1.8 + combo.cardCount * 3 - penalty;
   },
 };
