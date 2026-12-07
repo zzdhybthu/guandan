@@ -877,6 +877,18 @@ export const GameTable: React.FC<GameTableProps> = ({
       });
   }, [isAiTurn, currentSeat, state.turnCounter, state.phase, state.gameId, plugin, commitMove]);
 
+  const canPassNow =
+    state.phase === 'playing' &&
+    currentSeat === 0 &&
+    state.gameId !== 'bashifen' &&
+    state.tableCombo !== null;
+
+  const mustPassNow = useMemo(() => {
+    if (!canPassNow) return false;
+    const legal = plugin.generateLegalMoves(state, 0);
+    return !legal.some((m) => m.type === 'play');
+  }, [canPassNow, plugin, state]);
+
   // ===== HUMAN SELECTION VALIDATION & WILD INTERPRETER =====
   const selectedCards = useMemo(() => {
     const byId = new Map(state.hands[0].map((c) => [c.id, c]));
@@ -969,7 +981,11 @@ export const GameTable: React.FC<GameTableProps> = ({
       const free = state.tableCombo === null;
       return {
         canPlay: false,
-        statusText: free ? '轮到你领出' : `轮到你出牌 · 需压过：${state.tableCombo?.label}`,
+        statusText: free
+          ? '轮到你领出'
+          : mustPassNow
+            ? `没有牌能压过 ${state.tableCombo?.label} · 按 Enter / P 不出`
+            : `轮到你出牌 · 需压过：${state.tableCombo?.label}`,
         statusTone: 'info',
         interpretations: [],
       };
@@ -1067,7 +1083,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         interpretations: [],
       };
     }
-  }, [state, currentSeat, selectedCards, selectedInterpKey]);
+  }, [state, currentSeat, selectedCards, selectedInterpKey, mustPassNow]);
 
   const handleHumanPlaySelected = useCallback(() => {
     if (!humanValidation.canPlay || state.phase !== 'playing') return;
@@ -1442,12 +1458,6 @@ export const GameTable: React.FC<GameTableProps> = ({
       </div>
     );
   };
-
-  const canPassNow =
-    state.phase === 'playing' &&
-    currentSeat === 0 &&
-    state.gameId !== 'bashifen' &&
-    state.tableCombo !== null;
 
   const playerNamesMap = useMemo(() => {
     const m: Record<number, string> = {};
@@ -2060,6 +2070,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           phase={state.phase}
           isHumanTurn={currentSeat === 0}
           canPass={canPassNow}
+          mustPass={mustPassNow}
           canPlaySelected={humanValidation.canPlay}
           selectionStatusText={humanValidation.statusText}
           selectionStatusTone={humanValidation.statusTone}

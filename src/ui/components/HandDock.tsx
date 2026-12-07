@@ -47,6 +47,7 @@ interface HandDockProps {
   phase: 'drawing' | 'bidding' | 'declaring' | 'burying' | 'tribute' | 'playing' | 'round_over';
   isHumanTurn: boolean;
   canPass: boolean;
+  mustPass?: boolean;
   canPlaySelected: boolean;
   selectionStatusText: string;
   selectionStatusTone: 'neutral' | 'valid' | 'invalid' | 'info';
@@ -109,6 +110,7 @@ export const HandDock: React.FC<HandDockProps> = ({
   phase,
   isHumanTurn,
   canPass,
+  mustPass = false,
   canPlaySelected,
   selectionStatusText,
   selectionStatusTone,
@@ -648,11 +650,18 @@ export const HandDock: React.FC<HandDockProps> = ({
         return;
       }
 
-      // 6. Enter during playing: Play selected cards!
-      if (key === 'Enter' && phase === 'playing' && isHumanTurn && canPlaySelected) {
-        e.preventDefault();
-        onPlaySelected();
-        return;
+      // 6. Enter during playing: Play selected cards, or Pass automatically when no card can beat the table!
+      if (key === 'Enter' && phase === 'playing' && isHumanTurn) {
+        if (canPlaySelected) {
+          e.preventDefault();
+          onPlaySelected();
+          return;
+        }
+        if (canPass && mustPass) {
+          e.preventDefault();
+          onPass();
+          return;
+        }
       }
 
       // 7. Action & Hand Organization Hotkeys
@@ -723,6 +732,7 @@ export const HandDock: React.FC<HandDockProps> = ({
     isHumanTurn,
     canPlaySelected,
     canPass,
+    mustPass,
     selectedIds,
     interpretationOptions,
     selectedInterpretationKey,
@@ -827,10 +837,14 @@ export const HandDock: React.FC<HandDockProps> = ({
                 onClick={onPass}
                 className={`flex items-center gap-1 md:gap-1.5 ${
                   vp.isCompactHeight ? 'px-2.5 py-1 text-[11px]' : 'px-3 md:px-5 py-1.5 text-xs md:text-sm'
-                } rounded-xl bg-slate-800/85 hover:bg-slate-700/90 border border-slate-400/35 text-slate-100 font-bold shadow-lg active:scale-95 transition cursor-pointer whitespace-nowrap`}
+                } rounded-xl font-bold shadow-lg active:scale-95 transition cursor-pointer whitespace-nowrap ${
+                  mustPass
+                    ? 'bg-gradient-to-r from-amber-500/85 to-rose-500/85 hover:from-amber-400 hover:to-rose-400 border border-amber-200/70 text-slate-950'
+                    : 'bg-slate-800/85 hover:bg-slate-700/90 border border-slate-400/35 text-slate-100'
+                }`}
               >
                 <SkipForward className="w-3.5 h-3.5 md:w-4 md:h-4" />
-                不出<span className="hidden lg:inline"> (P)</span>
+                不出<span className="hidden lg:inline">{mustPass ? ' (Enter / P)' : ' (P)'}</span>
               </button>
             )}
 
