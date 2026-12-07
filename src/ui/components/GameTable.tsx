@@ -812,7 +812,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 );
               } else if (reaction.kind === 'high_win') {
                 triggerVfx(
-                  '得得得得得得得！',
+                  reaction.text,
                   'gold',
                   `${actor.name} N=${stats.depthN}步估算胜率 ${reaction.winProbPct}%`,
                 );

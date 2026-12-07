@@ -205,10 +205,22 @@ function resolveClipFilename(kind: VoiceEventKind, clipKey?: string): string {
   }
 }
 
+const EMOTE_VOICE_KINDS = new Set<VoiceEventKind>([
+  'high_win',
+  'low_win',
+  'cappuccino',
+  'taunt',
+  'praise',
+  'cooperate',
+  'mercy',
+]);
+
 class VoicePackPlayer {
   private enabled = true;
   private audioCache = new Map<string, HTMLAudioElement>();
-  private currentAudio: HTMLAudioElement | null = null;
+  private emoteAudio: HTMLAudioElement | null = null;
+  private calloutAudio: HTMLAudioElement | null = null;
+  private emoteStartedAt = 0;
   private lastPassVoiceAt = 0;
 
   constructor() {
@@ -233,15 +245,27 @@ class VoicePackPlayer {
     } catch {
       // ignore
     }
-    if (!v && this.currentAudio) {
-      this.currentAudio.pause();
-      this.currentAudio.currentTime = 0;
-      this.currentAudio = null;
+    if (!v) {
+      for (const a of [this.emoteAudio, this.calloutAudio]) {
+        if (a) {
+          a.pause();
+          a.currentTime = 0;
+        }
+      }
+      this.emoteAudio = null;
+      this.calloutAudio = null;
     }
+  }
+
+  private isEmotePlaying(): boolean {
+    const a = this.emoteAudio;
+    return Boolean(a && !a.paused && !a.ended);
   }
 
   /**
    * Play authentic classic pre-recorded Dou Dizhu / Guandan MP3 clip.
+   * Uses a two-channel priority architecture so routine card callouts (`pass` / `rank_callout` / `beat`)
+   * NEVER kill or cut off high-priority meme/emote voices (`得得得`, `卡布奇诺`, `决战到天亮`, etc.)!
    */
   public play(
     kind: VoiceEventKind,
@@ -251,21 +275,41 @@ class VoicePackPlayer {
   ): void {
     if (!this.enabled || soundEngine.isMuted()) return;
 
+    const now = Date.now();
+    const isEmote = EMOTE_VOICE_KINDS.has(kind);
+
     if (kind === 'pass') {
-      const now = Date.now();
       if (now - this.lastPassVoiceAt < 700) return;
       this.lastPassVoiceAt = now;
     }
 
     if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
 
+    // Never let a routine callout stomp on a high-priority emote that just started on the same turn!
+    if (
+      !isEmote &&
+      (kind === 'pass' || kind === 'beat' || kind === 'rank_callout') &&
+      (now - this.emoteStartedAt < 1200 || this.isEmotePlaying())
+    ) {
+      return;
+    }
+
     try {
       const filename = resolveClipFilename(kind, clipKey);
       const url = assetUrl(`assets/voices/${filename}`);
 
-      if (this.currentAudio) {
-        this.currentAudio.pause();
-        this.currentAudio.currentTime = 0;
+      if (isEmote) {
+        if (this.emoteAudio) {
+          this.emoteAudio.pause();
+          this.emoteAudio.currentTime = 0;
+        }
+        if (this.calloutAudio) {
+          this.calloutAudio.pause();
+          this.calloutAudio.currentTime = 0;
+        }
+      } else if (this.calloutAudio) {
+        this.calloutAudio.pause();
+        this.calloutAudio.currentTime = 0;
       }
 
       let audio = this.audioCache.get(url);
@@ -276,8 +320,17 @@ class VoicePackPlayer {
       }
 
       audio.currentTime = 0;
-      audio.volume = kind === 'pass' ? 0.88 : 0.98;
-      this.currentAudio = audio;
+      if (isEmote) {
+        audio.volume = 1.0;
+        this.emoteAudio = audio;
+        this.emoteStartedAt = now;
+      } else {
+        // Gently duck routine callout if an emote is still finishing so emote stays crystal clear
+        const baseVol = kind === 'pass' ? 0.88 : 0.96;
+        audio.volume = this.isEmotePlaying() ? baseVol * 0.55 : baseVol;
+        this.calloutAudio = audio;
+      }
+
       const playPromise = audio.play();
       if (playPromise && typeof playPromise.catch === 'function') {
         playPromise.catch(() => {
