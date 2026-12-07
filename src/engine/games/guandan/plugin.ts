@@ -782,10 +782,12 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
     if (move.type === 'tribute' || move.type === 'return_tribute') {
       const card = move.cards?.[0];
       if (!card) return 50;
-      // For return_tribute: prefer returning low isolated single cards (not breaking pairs/triples)
-      const rankCount = state.hands[move.seat].filter((c) => c.rank === card.rank).length;
+      // Directly evaluate exact post-removal hand structure (protects pairs, triples, straights, SF, bombs!)
+      // plus gentle preference for returning weaker cards so opponents gain less from receiving it.
+      const remaining = state.hands[move.seat].filter((c) => c.id !== card.id);
+      const structVal = evaluateGuandanHand(remaining, state.currentLevel);
       const str = getGuandanRankStrength(card.rank, state.currentLevel);
-      return 100 - str * 4 - (rankCount > 1 ? 25 : 0);
+      return structVal - str * 1.1;
     }
 
     if (move.type === 'pass') {

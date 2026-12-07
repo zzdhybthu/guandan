@@ -241,20 +241,20 @@ export const GameTable: React.FC<GameTableProps> = ({
         () => {
           setVfx((cur) => (cur?.id === id ? null : cur));
         },
-        tone === 'cappuccino' ? 2400 : 1700,
+        tone === 'cappuccino' ? 3400 : actor ? 3100 : 2100,
       );
     },
     [],
   );
 
-  const showQuote = useCallback((seat: number, text: string) => {
+  const showQuote = useCallback((seat: number, text: string, durationMs = 4200) => {
     setQuotesBySeat((prev) => ({ ...prev, [seat]: text }));
     if (quoteTimersRef.current[seat]) {
       window.clearTimeout(quoteTimersRef.current[seat]);
     }
     quoteTimersRef.current[seat] = window.setTimeout(() => {
       setQuotesBySeat((prev) => ({ ...prev, [seat]: null }));
-    }, 2600);
+    }, durationMs);
   }, []);
 
   // Keep `slots` in strict sync with `state.hands[0]` while 100% preserving manual order & stacks!
@@ -565,6 +565,23 @@ export const GameTable: React.FC<GameTableProps> = ({
         return;
       }
 
+      // Dou Dizhu Bidding phase shortcuts (0 = 不叫, 1/2/3 = 叫 1~3 分)
+      if (state.gameId === 'doudizhu' && state.phase === 'bidding' && plugin.getCurrentSeat(state) === 0) {
+        if (['0', '1', '2', '3'].includes(e.key)) {
+          const bid = Number(e.key);
+          if (bid === 0 || bid > state.highestBid) {
+            e.preventDefault();
+            commitMove({
+              type: 'bid',
+              seat: 0,
+              meta: { bid },
+              label: bid === 0 ? '不叫' : `叫 ${bid} 分`,
+            });
+          }
+          return;
+        }
+      }
+
       // Bashifen Burying phase shortcuts (t = smart pick 8, Enter = confirm bury)
       if (state.gameId === 'bashifen' && state.phase === 'burying' && state.bankerSeat === 0) {
         if (lower === 't') {
@@ -838,7 +855,15 @@ export const GameTable: React.FC<GameTableProps> = ({
                 triggerVfx(
                   reaction.text,
                   'gold',
-                  `${actor.name} N=${stats.depthN}步估算胜率 ${reaction.winProbPct}%`,
+                  `${actor.name} · N=${stats.depthN}步估算胜率 ${reaction.winProbPct}%`,
+                  { name: actor.name, avatar: char.avatar },
+                );
+              } else if (reaction.kind === 'low_win') {
+                triggerVfx(
+                  reaction.text,
+                  'violet',
+                  `${actor.name} · N=${stats.depthN}步估算胜率 ${reaction.winProbPct}%`,
+                  { name: actor.name, avatar: char.avatar },
                 );
               }
             }
@@ -939,6 +964,26 @@ export const GameTable: React.FC<GameTableProps> = ({
         statusText: state.pendingHumanDraw
           ? '点击手牌任意缝隙插入新牌（或拖动调整已有手牌）'
           : '逐张摸牌中 · 随时可自由拖拽理牌',
+        statusTone: 'info',
+        interpretations: [],
+      };
+    }
+
+    if (state.phase === 'bidding' && state.gameId === 'doudizhu') {
+      if (!isHumanTurnNow) {
+        return {
+          canPlay: false,
+          statusText: `${state.players[state.currentTurnSeat]?.name ?? '对手'} 正在思考叫分…`,
+          statusTone: 'info',
+          interpretations: [],
+        };
+      }
+      return {
+        canPlay: false,
+        statusText:
+          state.highestBid > 0
+            ? `轮到你叫地主（当前最高 ${state.highestBid} 分 · 可按 0/1/2/3 快速叫分）`
+            : '轮到你叫地主（不叫 / 1分 / 2分 / 3分 · 可按 0/1/2/3）',
         statusTone: 'info',
         interpretations: [],
       };
@@ -1179,6 +1224,13 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const applyHintMove = useCallback((pick: GameMove, achievedDepth: number, rankIdx: number, total: number) => {
     const suffix = total > 1 && rankIdx > 0 ? ` · 备选${rankIdx}` : '';
+    if (pick.type === 'bid') {
+      setSelectedIds(new Set());
+      setSelectedInterpKey(undefined);
+      setHintSuggestion(`建议：${pick.label}（${achievedDepth}步${suffix}）`);
+      soundEngine.playSelect(true);
+      return;
+    }
     if (pick.type === 'pass' || !pick.cards || pick.cards.length === 0) {
       setSelectedIds(new Set());
       setSelectedInterpKey(undefined);
@@ -1314,8 +1366,56 @@ export const GameTable: React.FC<GameTableProps> = ({
     setState((prev) => (prev.gameId === 'bashifen' ? applyBashifenDeclaration(prev, decl) : prev));
   };
 
-  // Special Phase Action Bar (Bashifen Burying / Guandan Tribute — with full N-step AI Hint support!)
+  // Special Phase Action Bar (Dou Dizhu Bidding / Bashifen Burying / Guandan Tribute — all with N-step AI Hint!)
   const specialActionBar = useMemo(() => {
+    if (state.gameId === 'doudizhu' && state.phase === 'bidding' && currentSeat === 0) {
+      return (
+        <div className="flex items-center gap-1.5 md:gap-2 flex-wrap justify-center">
+          <button
+            type="button"
+            disabled={hintLoading}
+            onClick={handleHint}
+            className="flex items-center gap-1.5 px-3 py-1.5 md:py-2 rounded-xl bg-indigo-900/80 hover:bg-indigo-800 border border-indigo-300/40 text-indigo-100 text-xs font-bold cursor-pointer disabled:opacity-75 whitespace-nowrap"
+          >
+            {hintLoading ? <Loader2 className="w-3.5 h-3.5 text-amber-300 animate-spin" /> : <Lightbulb className="w-3.5 h-3.5 text-amber-300" />}
+            {hintLoading ? '推演叫分中…' : `AI 建议 (N=${hintConfig.depthN})`}
+          </button>
+          {hintSuggestion && (
+            <div className="px-2.5 py-1 rounded-full bg-indigo-950/85 border border-indigo-300/40 text-amber-200 text-[11px] font-bold whitespace-nowrap">
+              {hintSuggestion}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => commitMove({ type: 'bid', seat: 0, meta: { bid: 0 }, label: '不叫' })}
+            className="px-3.5 py-1.5 md:py-2 rounded-xl bg-slate-800/85 hover:bg-slate-700 border border-slate-400/35 text-slate-100 text-xs font-bold cursor-pointer whitespace-nowrap"
+          >
+            不叫<span className="hidden lg:inline"> (0)</span>
+          </button>
+          {[1, 2, 3].map((b) => {
+            const disabled = b <= state.highestBid;
+            return (
+              <button
+                key={b}
+                type="button"
+                disabled={disabled}
+                onClick={() => commitMove({ type: 'bid', seat: 0, meta: { bid: b }, label: `叫 ${b} 分` })}
+                className={`px-3.5 py-1.5 md:py-2 rounded-xl text-xs font-black transition whitespace-nowrap ${
+                  disabled
+                    ? 'bg-slate-800/45 text-slate-500 border border-white/10 cursor-not-allowed'
+                    : b === 3
+                      ? 'bg-gradient-to-r from-amber-300 via-amber-400 to-rose-400 text-slate-950 shadow-lg cursor-pointer hover:brightness-110'
+                      : 'bg-amber-400/25 hover:bg-amber-400/40 border border-amber-300/60 text-amber-100 cursor-pointer'
+                }`}
+              >
+                {b} 分<span className="hidden lg:inline"> ({b})</span>
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+
     if (state.gameId === 'bashifen' && state.phase === 'burying' && state.bankerSeat === 0) {
       return (
         <div className="flex items-center gap-2 flex-wrap justify-center">
@@ -1421,6 +1521,22 @@ export const GameTable: React.FC<GameTableProps> = ({
   // Render played cards in front of each seat
   const renderSeatPlayedCards = (seat: number) => {
     if (state.phase === 'drawing') return null;
+
+    if (state.gameId === 'doudizhu' && state.phase === 'bidding') {
+      const b = state.bidsBySeat?.[seat];
+      if (b === null || b === undefined) return null;
+      return (
+        <div
+          className={`px-3 md:px-4 py-1 md:py-1.5 rounded-full border font-serif-jp font-black text-xs md:text-sm tracking-wider animate-card-play whitespace-nowrap shadow-lg ${
+            b === 0
+              ? 'salon-glass border-white/20 text-slate-300'
+              : 'bg-gradient-to-r from-amber-300 to-yellow-400 border-amber-100 text-[#1b1003]'
+          }`}
+        >
+          {b === 0 ? '不叫' : `叫 ${b} 分`}
+        </div>
+      );
+    }
 
     if (state.gameId === 'bashifen') {
       const lp = state.lastPlayBySeat[seat];
@@ -1592,12 +1708,25 @@ export const GameTable: React.FC<GameTableProps> = ({
                 vp.width < 460 ? 'gap-1 px-1.5 py-1 text-[10px]' : 'gap-1.5 md:gap-2 px-2 md:px-2.5 py-1 text-[11px] md:text-xs'
               }`}
             >
-              <span className="text-amber-300 font-bold">
-                地主
-                {state.landlordCard.suit === 'joker'
-                  ? RANK_LABELS[state.landlordCard.rank]
-                  : `${SUIT_SYMBOLS[state.landlordCard.suit]}${RANK_LABELS[state.landlordCard.rank]}`}
-              </span>
+              {state.landlordSeat !== null ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-[#1b1003] font-black shadow">
+                  <Crown className="w-3 h-3" />
+                  地主：{state.players[state.landlordSeat].name}
+                </span>
+              ) : state.phase === 'bidding' ? (
+                <span className="text-amber-300 font-black">
+                  叫地主中{state.highestBid > 0 ? ` · ${state.highestBid}分` : ''}
+                </span>
+              ) : state.rolePref === 'bid' ? (
+                <span className="text-amber-300 font-bold">叫地主模式</span>
+              ) : (
+                <span className="text-amber-300 font-bold">
+                  地主牌
+                  {state.landlordCard.suit === 'joker'
+                    ? RANK_LABELS[state.landlordCard.rank]
+                    : `${SUIT_SYMBOLS[state.landlordCard.suit]}${RANK_LABELS[state.landlordCard.rank]}`}
+                </span>
+              )}
               <span className="text-white/20">|</span>
               <span className="text-rose-300 font-black">×{state.multiplier}</span>
               {vp.width >= 1024 && (
@@ -2037,7 +2166,14 @@ export const GameTable: React.FC<GameTableProps> = ({
 
           {/* BOTTOM-LEFT Human Identity Mini Badge inside felt (hidden in compact landscape — moved cleanly to bottom toolbar for 0% felt occlusion!) */}
           {!vp.isCompactHeight && (
-            <div className="absolute z-20 bottom-1.5 left-2 md:bottom-2.5 md:left-4 flex items-center gap-1.5 md:gap-2 px-2 py-1 md:px-2.5 rounded-xl md:rounded-2xl salon-glass border-amber-300/35">
+            <div
+              className={`absolute z-20 bottom-1.5 left-2 md:bottom-2.5 md:left-4 flex items-center gap-1.5 md:gap-2 px-2 py-1 md:px-2.5 rounded-xl md:rounded-2xl salon-glass ${
+                (state.gameId === 'doudizhu' && state.landlordSeat === 0) ||
+                (state.gameId === 'bashifen' && state.bankerSeat === 0)
+                  ? 'border-amber-300/80 shadow-[0_0_20px_rgba(251,191,36,0.3)] bg-amber-950/30'
+                  : 'border-amber-300/35'
+              }`}
+            >
               <div
                 className={`w-8 h-8 md:w-10 md:h-10 rounded-full overflow-hidden border-2 shrink-0 ${
                   currentSeat === 0 ? 'border-amber-300 active-turn-ring' : 'border-amber-200/50'
@@ -2051,14 +2187,19 @@ export const GameTable: React.FC<GameTableProps> = ({
                     你<span className="hidden sm:inline">（南家）</span>
                   </span>
                   {state.gameId === 'doudizhu' && state.landlordSeat === 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-amber-400/25 text-amber-200 text-[9px] font-black inline-flex items-center gap-0.5">
-                      <Crown className="w-2.5 h-2.5" />
+                    <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-[#1b1003] text-[10px] font-black inline-flex items-center gap-0.5 shadow">
+                      <Crown className="w-3 h-3" />
                       地主
                     </span>
                   )}
+                  {state.gameId === 'doudizhu' && state.landlordSeat !== null && state.landlordSeat !== 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/30 border border-emerald-300/70 text-emerald-100 text-[10px] font-black inline-flex items-center gap-0.5">
+                      农民
+                    </span>
+                  )}
                   {state.gameId === 'bashifen' && state.bankerSeat === 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-amber-400/25 text-amber-200 text-[9px] font-black inline-flex items-center gap-0.5">
-                      <Crown className="w-2.5 h-2.5" />
+                    <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-[#1b1003] text-[10px] font-black inline-flex items-center gap-0.5 shadow">
+                      <Crown className="w-3 h-3" />
                       庄家
                     </span>
                   )}
@@ -2131,7 +2272,15 @@ export const GameTable: React.FC<GameTableProps> = ({
                   {state.hands[0].length}张
                 </span>
                 {state.gameId === 'doudizhu' && state.landlordSeat === 0 && (
-                  <Crown className="w-3 h-3 text-amber-300" />
+                  <span className="px-1.5 py-0 rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-[#1b1003] text-[9px] font-black inline-flex items-center gap-0.5">
+                    <Crown className="w-2.5 h-2.5" />
+                    地主
+                  </span>
+                )}
+                {state.gameId === 'doudizhu' && state.landlordSeat !== null && state.landlordSeat !== 0 && (
+                  <span className="px-1.5 py-0 rounded-full bg-emerald-500/30 border border-emerald-300/60 text-emerald-100 text-[9px] font-black">
+                    农民
+                  </span>
                 )}
                 {state.gameId === 'bashifen' && state.bankerSeat === 0 && (
                   <Crown className="w-3 h-3 text-amber-300" />
@@ -2195,9 +2344,15 @@ export const GameTable: React.FC<GameTableProps> = ({
                           avatar: humanProfile.avatar,
                         });
                       } else if (em.kind === 'high_win') {
-                        triggerVfx('得得得得得得得得得！', 'gold', '你发起了欢乐语音');
+                        triggerVfx(em.label, 'gold', '你发起了欢乐语音', {
+                          name: '你',
+                          avatar: humanProfile.avatar,
+                        });
                       } else {
-                        triggerVfx(em.label, 'violet', '玩家趣味语音');
+                        triggerVfx(em.label, 'violet', '玩家趣味语音', {
+                          name: '你',
+                          avatar: humanProfile.avatar,
+                        });
                       }
                     }}
                     className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-amber-400/20 text-[11px] md:text-xs text-amber-100 font-semibold transition cursor-pointer"

@@ -16,7 +16,7 @@ const INITIAL_CONFIG: GameConfig = {
   hintConfig: { depthN: 8, vision: 'none' },
   aiConfigs: [
     { seatIndex: 1, name: '苍月 凛', characterId: 'rin', depthN: 8, vision: 'none' },
-    { seatIndex: 2, name: '白羽 澪', characterId: 'mio', depthN: 12, vision: 'teammate' },
+    { seatIndex: 2, name: '白羽 澪', characterId: 'mio', depthN: 8, vision: 'none' },
     { seatIndex: 3, name: '黑崎 岚', characterId: 'ren', depthN: 8, vision: 'none' },
   ],
 };

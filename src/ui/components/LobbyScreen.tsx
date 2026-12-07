@@ -450,11 +450,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             )}
 
             {config.gameId === 'doudizhu' && (
-              <div className="flex items-center gap-2.5 text-xs">
+              <div className="flex items-center gap-2.5 text-xs flex-wrap">
                 <span className="text-amber-200/90 font-bold">身份分配：</span>
-                <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-900/80 border border-white/10">
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-900/80 border border-white/10 flex-wrap">
                   {(
                     [
+                      { key: 'bid', label: '叫地主' },
                       { key: 'draw', label: '抽牌决定' },
                       { key: 'landlord', label: '指定我为地主' },
                       { key: 'peasant', label: '指定我为农民' },
@@ -466,7 +467,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         key={opt.key}
                         type="button"
                         onClick={() => onConfigChange({ ...config, ddzRolePref: opt.key })}
-                        className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer ${
+                        className={`px-3 py-1 rounded-lg font-bold transition cursor-pointer whitespace-nowrap ${
                           active
                             ? 'bg-amber-400/25 border border-amber-300/60 text-amber-100 shadow'
                             : 'text-slate-400 hover:text-slate-200 border border-transparent'

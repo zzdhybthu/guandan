@@ -57,18 +57,59 @@ class SoundEngine {
     }
   }
 
-  /** Gentle procedural Japanese Sakura-Pentatonic Koto / Music-Box Lounge BGM */
+  /** Lively classic 欢乐斗地主-inspired cheerful card-hall folk/ragtime BGM (136 BPM) */
   public startBgmLoop(): void {
     if (this.muted || !this.bgmEnabled || typeof window === 'undefined') return;
     if (this.bgmTimer !== null) return;
-    // Hirajoshi / Yo pentatonic serene phrase (Hz)
+
+    // 64-step (8-bar) upbeat C-major pentatonic syncopated melody (Hz, 0 = rest)
+    // Iconic jaunty bouncing rhythm reminiscent of classic Chinese card-hall themes!
     const melody = [
-      587.33, 0, 659.25, 783.99, 880.0, 0, 783.99, 659.25,
-      587.33, 440.0, 0, 523.25, 587.33, 0, 659.25, 0,
-      783.99, 880.0, 1046.5, 0, 880.0, 783.99, 659.25, 0,
-      587.33, 523.25, 440.0, 0, 392.0, 440.0, 587.33, 0,
+      // Bar 1-2: Cheerful hopping motif (C5 - E5 - G5 - A5 - G5 - E5 - D5 - E5 - C5)
+      523.25, 659.25, 783.99, 0, 880.0, 783.99, 659.25, 0,
+      587.33, 659.25, 523.25, 0, 440.0, 523.25, 392.0, 0,
+      // Bar 3-4: Playful rising answer (G5 - A5 - C6 - A5 - G5 - E5 - D5)
+      523.25, 659.25, 783.99, 880.0, 1046.5, 0, 880.0, 783.99,
+      659.25, 783.99, 587.33, 0, 587.33, 0, 0, 0,
+      // Bar 5-6: Cheeky syncopated bounce (A5 - G5 - E5 - C5 - D5 - E5 - G5)
+      880.0, 0, 783.99, 659.25, 523.25, 659.25, 783.99, 0,
+      659.25, 587.33, 523.25, 440.0, 523.25, 659.25, 587.33, 0,
+      // Bar 7-8: Bright joyful cadence back to C5!
+      783.99, 880.0, 1046.5, 880.0, 783.99, 659.25, 587.33, 659.25,
+      523.25, 0, 392.0, 0, 523.25, 0, 0, 0,
     ];
-    const bass = [146.83, 196.0, 164.81, 130.81];
+
+    // Bouncy oom-pah alternating root / fifth bassline (16 steps = 2 bars per chord cycle, repeats x4)
+    const bassLine = [
+      // C: C3 - G2 - C3 - G2
+      130.81, 0, 196.0, 0, 130.81, 0, 196.0, 0,
+      // Am: A2 - E2 - G2 - G2
+      110.0, 0, 164.81, 0, 98.0, 0, 146.83, 0,
+      // F -> C: F2 - C3 - C3 - G2
+      87.31, 0, 130.81, 0, 130.81, 0, 196.0, 0,
+      // G7 turnaround: G2 - D3 - G2 - B2
+      98.0, 0, 146.83, 0, 98.0, 0, 123.47, 0,
+      // F -> C: F2 - C3 - E2 - G2
+      87.31, 0, 130.81, 0, 164.81, 0, 196.0, 0,
+      // Dm -> G7: D3 - A2 - G2 - D3
+      146.83, 0, 110.0, 0, 98.0, 0, 146.83, 0,
+      // C -> G7: C3 - E2 - F2 - G2
+      130.81, 0, 164.81, 0, 87.31, 0, 98.0, 0,
+      // C finish: C3 - G2 - C3
+      130.81, 0, 196.0, 0, 130.81, 0, 0, 0,
+    ];
+
+    // Off-beat chord stab roots for playful ragtime "pah" on odd beats (steps 2, 6, 10, 14...)
+    const chordStabs: Record<number, number[]> = {
+      0: [261.63, 329.63, 392.0],  // C
+      1: [220.0, 261.63, 329.63],  // Am
+      2: [174.61, 261.63, 349.23], // F
+      3: [196.0, 246.94, 293.66],  // G
+      4: [174.61, 220.0, 261.63],  // F
+      5: [146.83, 220.0, 293.66],  // Dm
+      6: [261.63, 329.63, 392.0],  // C
+      7: [261.63, 329.63, 392.0],  // C
+    };
 
     const tick = () => {
       if (this.muted || !this.bgmEnabled) return;
@@ -77,44 +118,91 @@ class SoundEngine {
       const now = ctx.currentTime;
       const idx = this.bgmStep % melody.length;
       const note = melody[idx];
+      const bassNote = bassLine[idx];
+      const bar = Math.floor(idx / 8);
 
-      // Soft warm pad bass every 8 steps
-      if (idx % 8 === 0) {
-        const bFreq = bass[Math.floor(idx / 8) % bass.length];
+      // 1. Bouncy pizzicato / tuba oom-pah bass
+      if (bassNote > 0) {
         const bOsc = ctx.createOscillator();
-        bOsc.type = 'sine';
-        bOsc.frequency.setValueAtTime(bFreq, now);
+        bOsc.type = 'triangle';
+        bOsc.frequency.setValueAtTime(bassNote, now);
+        const bLpf = ctx.createBiquadFilter();
+        bLpf.type = 'lowpass';
+        bLpf.frequency.setValueAtTime(420, now);
         const bGain = ctx.createGain();
         bGain.gain.setValueAtTime(0.001, now);
-        bGain.gain.linearRampToValueAtTime(0.028, now + 0.35);
-        bGain.gain.exponentialRampToValueAtTime(0.001, now + 3.4);
-        bOsc.connect(bGain).connect(ctx.destination);
+        bGain.gain.linearRampToValueAtTime(0.055, now + 0.012);
+        bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+        bOsc.connect(bLpf).connect(bGain).connect(ctx.destination);
         bOsc.start(now);
-        bOsc.stop(now + 3.5);
+        bOsc.stop(now + 0.21);
       }
 
-      // Delicate plucked koto/music-box bell note
+      // 2. Cheerful off-beat banjo/accordion chord chop on every 2nd & 4th beat (idx % 4 === 2)
+      if (idx % 4 === 2) {
+        const chord = chordStabs[bar] ?? chordStabs[0];
+        for (const cf of chord) {
+          const cOsc = ctx.createOscillator();
+          cOsc.type = 'triangle';
+          cOsc.frequency.setValueAtTime(cf, now);
+          const cGain = ctx.createGain();
+          cGain.gain.setValueAtTime(0.001, now);
+          cGain.gain.linearRampToValueAtTime(0.012, now + 0.008);
+          cGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.11);
+          cOsc.connect(cGain).connect(ctx.destination);
+          cOsc.start(now);
+          cOsc.stop(now + 0.12);
+        }
+        // Crisp light woodblock / brush tick for lively card-table swing
+        const wb = ctx.createOscillator();
+        wb.type = 'sine';
+        wb.frequency.setValueAtTime(980, now);
+        wb.frequency.exponentialRampToValueAtTime(620, now + 0.03);
+        const wGain = ctx.createGain();
+        wGain.gain.setValueAtTime(0.014, now);
+        wGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.035);
+        wb.connect(wGain).connect(ctx.destination);
+        wb.start(now);
+        wb.stop(now + 0.04);
+      }
+
+      // 3. Bright plucked Chinese-folk / marimba lead melody
       if (note > 0) {
         const osc = ctx.createOscillator();
         osc.type = 'triangle';
         osc.frequency.setValueAtTime(note, now);
+        // Subtle bright harmonic overtone for lively plucked sparkle
+        const hi = ctx.createOscillator();
+        hi.type = 'sine';
+        hi.frequency.setValueAtTime(note * 2, now);
+
         const lpf = ctx.createBiquadFilter();
         lpf.type = 'lowpass';
-        lpf.frequency.setValueAtTime(2200, now);
-        lpf.frequency.exponentialRampToValueAtTime(600, now + 1.1);
+        lpf.frequency.setValueAtTime(3200, now);
+        lpf.frequency.exponentialRampToValueAtTime(950, now + 0.24);
+
         const g = ctx.createGain();
         g.gain.setValueAtTime(0.001, now);
-        g.gain.linearRampToValueAtTime(0.032, now + 0.015);
-        g.gain.exponentialRampToValueAtTime(0.0008, now + 1.15);
+        g.gain.linearRampToValueAtTime(0.036, now + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + 0.25);
+
+        const gHi = ctx.createGain();
+        gHi.gain.setValueAtTime(0.001, now);
+        gHi.gain.linearRampToValueAtTime(0.01, now + 0.006);
+        gHi.gain.exponentialRampToValueAtTime(0.0005, now + 0.12);
+
         osc.connect(lpf).connect(g).connect(ctx.destination);
+        hi.connect(gHi).connect(ctx.destination);
         osc.start(now);
-        osc.stop(now + 1.2);
+        hi.start(now);
+        osc.stop(now + 0.27);
+        hi.stop(now + 0.14);
       }
       this.bgmStep++;
     };
 
     tick();
-    this.bgmTimer = window.setInterval(tick, 460);
+    this.bgmTimer = window.setInterval(tick, 220);
   }
 
   private getCtx(): AudioContext | null {

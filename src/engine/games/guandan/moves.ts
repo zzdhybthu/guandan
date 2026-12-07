@@ -313,21 +313,32 @@ export function evaluateGuandanHand(hand: readonly Card[], level: Rank): number 
     else rem.set(r, next);
   };
 
-  // 3. Extract Natural Straight Flushes (同花顺, bombPower 5.5)
-  for (const [, rm] of suitRankCounts.entries()) {
-    if (rm.size < 5) continue;
-    for (const win of STRAIGHT_WINDOWS) {
-      if (win.ranks.every((r) => (rm.get(r) ?? 0) >= 1 && (rem.get(r) ?? 0) >= 1)) {
-        // Don't dismantle a 6+ card bomb for a straight flush, otherwise extract!
+  // 3. Extract Natural Straight Flushes (同花顺, bombPower 5.5) in TWO passes:
+  //    Pass 1: Extract Straight Flushes that do NOT break any exact 4-card bomb or 6+ card bomb
+  //            (e.g., prefers ♠4-5-6-7-8 over ♠A-2-3-4-5 when holding 4x3 so BOTH bomb & SF stay intact!)
+  //    Pass 2: Only break a 4-bomb for a Straight Flush if at least 3 of the other 4 ranks are singles
+  //            (never dismantle a 6+ bomb, and never tear apart a 4-bomb if cards are already paired!)
+  for (const pass of [1, 2]) {
+    for (const [, rm] of suitRankCounts.entries()) {
+      if (rm.size < 5) continue;
+      for (const win of STRAIGHT_WINDOWS) {
+        if (!win.ranks.every((r) => (rm.get(r) ?? 0) >= 1 && (rem.get(r) ?? 0) >= 1)) continue;
         const breaksHugeBomb = win.ranks.some((r) => (rem.get(r) ?? 0) >= 6);
-        if (!breaksHugeBomb) {
-          for (const r of win.ranks) {
-            rm.set(r, (rm.get(r) ?? 1) - 1);
-            dec(r, 1);
-          }
-          controlBonus += 64 + win.high * 0.5;
-          turns += 1;
+        if (breaksHugeBomb) continue;
+        const breaksFourBomb = win.ranks.some((r) => (rem.get(r) ?? 0) === 4);
+        if (pass === 1 && breaksFourBomb) continue;
+        // Pass 2: a Straight Flush (+68) beats a 4-bomb (+46) and leaves a triple (+5) while absorbing up to 4 cards,
+        // so extract it unless it breaks TWO distinct 4-bombs simultaneously!
+        if (pass === 2 && breaksFourBomb) {
+          const fourBombsHit = win.ranks.filter((r) => (rem.get(r) ?? 0) === 4).length;
+          if (fourBombsHit >= 2) continue;
         }
+        for (const r of win.ranks) {
+          rm.set(r, (rm.get(r) ?? 1) - 1);
+          dec(r, 1);
+        }
+        controlBonus += 64 + win.high * 0.5;
+        turns += 1;
       }
     }
   }
@@ -397,9 +408,11 @@ export function evaluateGuandanHand(hand: readonly Card[], level: Rank): number 
     const str = getGuandanRankStrength(r, level);
     if (cnt === 3) {
       triples++;
+      controlBonus += 5.0; // Intact triple flexibility (Triple / Full House / 钢板)
       if (str >= 12) controlBonus += 4.5;
     } else if (cnt === 2) {
       pairs++;
+      controlBonus += 3.5; // Intact pair flexibility (answers pair leads & pairs Full Houses!)
       if (str >= 12) controlBonus += 3.2;
     } else if (cnt === 1) {
       singles++;
@@ -412,12 +425,15 @@ export function evaluateGuandanHand(hand: readonly Card[], level: Rank): number 
   const fullHouses = Math.min(triples, pairs);
   turns += triples + (pairs - fullHouses) + singles;
 
+  // Pair-starvation penalty: holding many singles with ZERO pairs leaves you helpless against pair/FH leads
+  const pairStarvationPenalty = pairs === 0 && singles >= 3 && hand.length >= 6 ? 5.5 : 0;
+
   // Wildcards can upgrade a triple into a bomb or absorb a weak turn
   const nearBombBonus = wilds > 0 && triples > 0 ? Math.min(wilds, triples) * 12 : 0;
   turns = Math.max(1, turns - wilds * 0.85);
 
   // Score favors fewer turns, fewer remaining cards, intact structures, and higher control
-  return 115 - turns * 12 - hand.length * 1.35 + controlBonus + nearBombBonus;
+  return 115 - turns * 12 - hand.length * 1.35 + controlBonus + nearBombBonus - pairStarvationPenalty;
 }
 
 /**

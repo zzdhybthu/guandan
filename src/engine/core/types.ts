@@ -43,7 +43,7 @@ export interface GameConfig {
   gameId: GameId;
   aiConfigs: AISeatConfig[]; // Indexed by AI seats (East=1, North=2, West=3)
   hintConfig?: HintConfig;   // Configurable N-step AI strength for player's Hint (T)
-  ddzRolePref?: 'draw' | 'landlord' | 'peasant'; // 4p Dou Dizhu role preference (default 'draw')
+  ddzRolePref?: 'bid' | 'draw' | 'landlord' | 'peasant'; // 4p Dou Dizhu role mode (default 'draw')
   startingLevel?: Rank;      // For Guandan & Bashifen (default 2)
   enableTribute?: boolean;   // For Guandan subsequent rounds (default true)
 }

@@ -58,7 +58,10 @@ export function getMoveKey(move: GameMove): string {
     .sort()
     .join(',');
   const combo = move.meta?.combo as { interpretationKey?: string; type?: string } | undefined;
-  const interp = combo?.interpretationKey ?? combo?.type ?? '';
+  const interp =
+    combo?.interpretationKey ??
+    combo?.type ??
+    (move.type === 'bid' ? `bid:${String(move.meta?.bid ?? '')}` : '');
   return `${move.type}|${cardSig}|${interp}`;
 }
 
@@ -512,7 +515,9 @@ export function evaluateRootShard<TState>(
     for (const idx of activeIndices) {
       const mv = orderedRoot[idx];
       const nextWorld = plugin.applyMove(worldState, mv);
-      const val = pvsAlphaBeta(plugin, nextWorld, curDepth - 1, 1, 1, -Infinity, Infinity, rootTeam, ctx);
+      // During bidding (e.g. Dou Dizhu 叫地主), the actor's resulting team depends on whether they bid!
+      const evalTeam = mv.type === 'bid' ? plugin.getTeams(nextWorld)[seat] : rootTeam;
+      const val = pvsAlphaBeta(plugin, nextWorld, curDepth - 1, 1, 1, -Infinity, Infinity, evalTeam, ctx);
       iterScores.push({ index: idx, score: val });
       if (ctx.aborted) break;
     }
@@ -590,6 +595,24 @@ export function evaluateRootShard<TState>(
     usedApprox = true;
   }
 
+  // Detect pre-play private-hand setup moves (`return_tribute` / `tribute` / `bury`) under partial information:
+  // When 80 cards are completely unseen and 0 cards have been played, deep fake-world game rollouts have
+  // high variance relative to the 100% CERTAIN structural impact on the actor's own hand.
+  // Anchoring Phase-2 approximate scores to the exact 1-ply post-setup structural evaluation preserves
+  // exact hand integrity (never breaking pairs/triples/bombs due to 8-world noise!) while still letting
+  // deep N-step continuation break ties accurately.
+  const isPartialSetupRoot =
+    spec.vision !== 'all' &&
+    phase2Indices.length > 0 &&
+    (orderedRoot[phase2Indices[0]]?.type === 'return_tribute' ||
+      orderedRoot[phase2Indices[0]]?.type === 'tribute' ||
+      orderedRoot[phase2Indices[0]]?.type === 'bury' ||
+      orderedRoot[phase2Indices[0]]?.type === 'bid');
+  const exact1PlyByIdx = new Map<number, number>();
+  if (isPartialSetupRoot && lastCompleteScores) {
+    for (const s of lastCompleteScores) exact1PlyByIdx.set(s.index, s.score);
+  }
+
   for (const curDepth of approxMilestones) {
     if (performance.now() >= totalDeadlineMs) break;
     // Fresh TT per approximate milestone so narrower beams NEVER pollute wider/deeper runs!
@@ -609,7 +632,10 @@ export function evaluateRootShard<TState>(
     for (const idx of phase2Indices) {
       const mv = orderedRoot[idx];
       const nextWorld = plugin.applyMove(worldState, mv);
-      const val = pvsAlphaBeta(plugin, nextWorld, curDepth - 1, 1, 1, -Infinity, Infinity, rootTeam, ctx);
+      const evalTeam = mv.type === 'bid' ? plugin.getTeams(nextWorld)[seat] : rootTeam;
+      const rawVal = pvsAlphaBeta(plugin, nextWorld, curDepth - 1, 1, 1, -Infinity, Infinity, evalTeam, ctx);
+      const anchor = isPartialSetupRoot ? exact1PlyByIdx.get(idx) : undefined;
+      const val = anchor !== undefined ? anchor * 0.72 + rawVal * 0.28 : rawVal;
       iterScores.push({ index: idx, score: val });
       if (ctx.aborted) break;
     }

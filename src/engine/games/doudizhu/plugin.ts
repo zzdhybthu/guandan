@@ -52,13 +52,36 @@ function formatCardTag(card: Card): string {
 }
 
 export function finalizeDdzDeal(state: DouDizhuState): DouDizhuState {
+  if (state.rolePref === 'bid') {
+    const starter = state.bidStarterSeat ?? 0;
+    return {
+      ...state,
+      phase: 'bidding',
+      pendingHumanDraw: null,
+      currentTurnSeat: starter,
+      highestBid: 0,
+      highestBidderSeat: null,
+      bidsBySeat: { 0: null, 1: null, 2: null, 3: null },
+      lastPlayBySeat: { 0: null, 1: null, 2: null, 3: null },
+      lastEventBanner: `发牌完成！由 ${state.players[starter].name} 先叫地主（1~3分）`,
+      memory: {
+        ...state.memory,
+        remainingCountsBySeat: {
+          0: state.hands[0].length,
+          1: state.hands[1].length,
+          2: state.hands[2].length,
+          3: state.hands[3].length,
+        },
+      },
+    };
+  }
   // Determine Landlord strictly from whoever drew `landlordCard`
   let landlordSeat = state.landlordSeat;
   if (landlordSeat === null) {
     const owner = state.hands.findIndex((h) => h.some((c) => c.id === state.landlordCard.id));
     landlordSeat = owner >= 0 ? owner : 0;
   }
-  return assignLandlord(state, landlordSeat);
+  return assignLandlord(state, landlordSeat, 1);
 }
 
 export function drawOneDdzCard(state: DouDizhuState): DouDizhuState {
@@ -68,7 +91,7 @@ export function drawOneDdzCard(state: DouDizhuState): DouDizhuState {
   const card = state.drawPile[0];
   const restPile = state.drawPile.slice(1);
   const seat = state.drawTurnSeat;
-  const hitLandlordCard = card.id === state.landlordCard.id;
+  const hitLandlordCard = state.rolePref !== 'bid' && card.id === state.landlordCard.id;
 
   if (seat === 0) {
     return {
@@ -111,7 +134,7 @@ export function placeHumanDdzDraw(state: DouDizhuState, insertIndex: number): Do
   const idx = Math.max(0, Math.min(insertIndex, myHand.length));
   myHand.splice(idx, 0, drawn);
   const hands = state.hands.map((h, i) => (i === 0 ? myHand : h));
-  const hitLandlordCard = drawn.id === state.landlordCard.id;
+  const hitLandlordCard = state.rolePref !== 'bid' && drawn.id === state.landlordCard.id;
   const updated: DouDizhuState = {
     ...state,
     hands,
@@ -130,7 +153,12 @@ export function placeHumanDdzDraw(state: DouDizhuState, insertIndex: number): Do
   return updated;
 }
 
-function assignLandlord(state: DouDizhuState, landlordSeat: number): DouDizhuState {
+function assignLandlord(
+  state: DouDizhuState,
+  landlordSeat: number,
+  bidAmount = 1,
+  customBanner?: string,
+): DouDizhuState {
   const players = state.players.map((p) => ({
     ...p,
     team: (p.seat === landlordSeat ? 1 : 0) as 0 | 1,
@@ -138,6 +166,7 @@ function assignLandlord(state: DouDizhuState, landlordSeat: number): DouDizhuSta
   const hands = state.hands.map((h, idx) =>
     idx === landlordSeat ? [...h, ...state.bottomCards] : h.slice(),
   );
+  const safeBid = Math.max(1, Math.min(3, bidAmount));
   return {
     ...state,
     phase: 'playing',
@@ -145,12 +174,16 @@ function assignLandlord(state: DouDizhuState, landlordSeat: number): DouDizhuSta
     players,
     hands,
     landlordSeat,
-    highestBid: 1,
-    multiplier: 1,
+    highestBid: safeBid,
+    multiplier: safeBid,
     bottomCardsRevealed: true,
     currentTurnSeat: landlordSeat,
     lastPlayBySeat: { 0: null, 1: null, 2: null, 3: null },
-    lastEventBanner: `${players[landlordSeat].name} 抽中 ${formatCardTag(state.landlordCard)} 成为地主，收入 8 张底牌并先出！`,
+    lastEventBanner:
+      customBanner ??
+      (state.rolePref === 'bid'
+        ? `${players[landlordSeat].name} 以 ${safeBid} 分成为地主，收入 8 张底牌并先出！`
+        : `${players[landlordSeat].name} 抽中 ${formatCardTag(state.landlordCard)} 成为地主，收入 8 张底牌并先出！`),
     memory: {
       ...state.memory,
       remainingCountsBySeat: {
@@ -188,6 +221,7 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
       landlordIdx = cryptoRandomInt(drawPile.length);
     }
     const landlordCard = drawPile[landlordIdx];
+    const bidStarterSeat = cryptoRandomInt(4);
 
     return {
       gameId: 'doudizhu',
@@ -199,9 +233,13 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
       bottomCardsRevealed: false,
       drawTurnSeat: 0,
       pendingHumanDraw: null,
+      rolePref,
       landlordCard,
       hands: [[], [], [], []],
-      highestBid: 1,
+      bidStarterSeat,
+      bidsBySeat: { 0: null, 1: null, 2: null, 3: null },
+      highestBidderSeat: null,
+      highestBid: rolePref === 'bid' ? 0 : 1,
       landlordSeat: null,
       multiplier: 1,
       currentTurnSeat: 0,
@@ -209,7 +247,10 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
       tableComboSeat: null,
       lastPlayBySeat: { 0: null, 1: null, 2: null, 3: null },
       playCountBySeat: { 0: 0, 1: 0, 2: 0, 3: 0 },
-      lastEventBanner: `抽牌定地主：抽中 ${formatCardTag(landlordCard)} 者成为地主`,
+      lastEventBanner:
+        rolePref === 'bid'
+          ? '发牌完成后进入叫地主（1~3分）'
+          : `抽牌定地主：抽中 ${formatCardTag(landlordCard)} 者成为地主`,
       memory: createEmptyCardMemory(2, 4),
       history: [],
       turnCounter: 0,
@@ -224,6 +265,9 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
   },
 
   getTeams(state: DouDizhuState): (0 | 1)[] {
+    if (state.phase === 'bidding') {
+      return state.players.map((p) => (p.seat === state.highestBidderSeat ? 1 : 0));
+    }
     return state.players.map((p) => p.team);
   },
 
@@ -236,6 +280,65 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
   },
 
   applyMove(state: DouDizhuState, move: GameMove): DouDizhuState {
+    // Bidding phase (叫地主 1~3 分)
+    if (state.phase === 'bidding' && move.type === 'bid' && move.seat === state.currentTurnSeat) {
+      const bid = Number(move.meta?.bid ?? 0);
+      if (bid !== 0 && (bid <= state.highestBid || bid > 3)) return state;
+
+      const bidsBySeat: Record<number, number | null> = {
+        ...(state.bidsBySeat ?? { 0: null, 1: null, 2: null, 3: null }),
+        [move.seat]: bid,
+      };
+      const highestBid = bid > state.highestBid ? bid : state.highestBid;
+      const highestBidderSeat = bid > state.highestBid ? move.seat : (state.highestBidderSeat ?? null);
+      const nextHistory = [
+        ...state.history,
+        {
+          turn: state.turnCounter + 1,
+          seat: move.seat,
+          actionType: 'bid' as const,
+          cards: [],
+          label: bid === 0 ? '不叫' : `叫 ${bid} 分`,
+          timestamp: Date.now(),
+        },
+      ];
+      const baseNext: DouDizhuState = {
+        ...state,
+        bidsBySeat,
+        highestBid,
+        highestBidderSeat,
+        history: nextHistory,
+        turnCounter: state.turnCounter + 1,
+      };
+
+      // Immediate Landlord on 3-point call!
+      if (bid === 3) {
+        return assignLandlord(baseNext, move.seat, 3);
+      }
+
+      // Check if all 4 players have acted
+      const allActed = [0, 1, 2, 3].every((s) => bidsBySeat[s] !== null && bidsBySeat[s] !== undefined);
+      if (allActed) {
+        if (highestBidderSeat !== null && highestBid > 0) {
+          return assignLandlord(baseNext, highestBidderSeat, highestBid);
+        }
+        const fallbackSeat = state.bidStarterSeat ?? 0;
+        return assignLandlord(
+          baseNext,
+          fallbackSeat,
+          1,
+          `四家均不叫，由先叫者 ${state.players[fallbackSeat].name} 1分成为地主！`,
+        );
+      }
+
+      const nextSeat = (move.seat + 1) % 4;
+      return {
+        ...baseNext,
+        currentTurnSeat: nextSeat,
+        lastEventBanner: `${state.players[move.seat].name}${bid === 0 ? '不叫' : `叫 ${bid} 分`}，轮到 ${state.players[nextSeat].name} 叫分`,
+      };
+    }
+
     // Playing phase
     if (state.phase !== 'playing' || move.seat !== state.currentTurnSeat) return state;
 
@@ -410,6 +513,20 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
       return (winnerTeam === perspectiveTeam ? 1 : -1) * (1200 + state.roundResult.multiplier * 40);
     }
 
+    if (state.phase === 'bidding') {
+      const provLandlord = state.highestBidderSeat ?? state.bidStarterSeat ?? 0;
+      const provLandlordHand = [...state.hands[provLandlord], ...state.bottomCards];
+      const landlordVal = evaluateDdzHand(provLandlordHand);
+      const peasants = [0, 1, 2, 3].filter((s) => s !== provLandlord);
+      const pVals = peasants.map((s) => evaluateDdzHand(state.hands[s])).sort((a, b) => b - a);
+      const landlordAdv = landlordVal * 1.24 - (pVals[0] * 0.9 + pVals[1] * 0.32 + pVals[2] * 0.14) - 24;
+      const bid = Math.max(1, state.highestBid);
+      // Risk-adjusted auction curve: marginal hands prefer 1pt, strong 2pt, monster 3pt, weak pass!
+      const riskAdjustedLandlord =
+        bid === 3 ? landlordAdv * 1.3 - 26 : bid === 2 ? landlordAdv * 1.15 - 11 : landlordAdv;
+      return perspectiveTeam === 1 ? riskAdjustedLandlord : -landlordAdv;
+    }
+
     const landlord = state.landlordSeat ?? 0;
     const landlordHand = state.hands[landlord];
     const landlordUrgency = landlordHand.length > 0 && landlordHand.length <= 4 ? (5 - landlordHand.length) * 12 : 0;
@@ -425,8 +542,9 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
       .sort((a, b) => b - a);
 
     // 3 Peasants win as soon as ANY Peasant empties hand -> strongly weight closest Peasant
-    let team1Score = landlordVal * 1.28;
-    let team0Score = pVals[0] * 0.9 + pVals[1] * 0.32 + pVals[2] * 0.14;
+    // Balanced 1.34 vs (0.88 + 0.32 + 0.14 = 1.34) total weight so static eval has ZERO team bias!
+    let team1Score = landlordVal * 1.34;
+    let team0Score = pVals[0] * 0.88 + pVals[1] * 0.32 + pVals[2] * 0.14;
 
     if (state.tableCombo === null && state.currentTurnSeat >= 0) {
       const tempo = state.hands[state.currentTurnSeat].length <= 5 ? 24 : 16;
@@ -439,6 +557,11 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
     }
 
     const diff = team0Score - team1Score;
+    // Apply risk-adjusted scaling for bid >= 2 ONLY on early/full turns (identity when highestBid === 1!)
+    if (state.highestBid > 1 && perspectiveTeam === 1) {
+      const landlordAdv = -diff - 20;
+      return state.highestBid === 3 ? landlordAdv * 1.3 - 26 : landlordAdv * 1.15 - 11;
+    }
     return perspectiveTeam === 0 ? diff : -diff;
   },
 
@@ -450,8 +573,10 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
   ): DouDizhuState {
     if (vision === 'all') return state;
 
+    // During bidding, no teams exist yet -> `teammate` vision MUST ONLY see observerSeat (zero leakage!)
     const teams = state.players.map((p) => p.team);
-    const visibleSeats = getVisibleSeats(observerSeat, teams, vision);
+    const visibleSeats =
+      state.phase === 'bidding' ? new Set<number>([observerSeat]) : getVisibleSeats(observerSeat, teams, vision);
     const visibleHands: Record<number, readonly Card[]> = {};
     for (const s of visibleSeats) {
       visibleHands[s] = state.hands[s];
@@ -481,13 +606,16 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
       }
     }
 
+    // When bottom cards are NOT yet revealed (e.g. during bidding!), sample 8 unknown bottom cards
+    // from the unseen pool so real unrevealed bottom cards are NEVER leaked!
     const world = determinizeWorld({
       deckCount: 2,
       seatCount: 4,
       visibleHands,
       remainingCountsBySeat: state.memory.remainingCountsBySeat,
       playedCardIds: state.memory.playedCardIds,
-      extraKnownHiddenCards: state.bottomCardsRevealed ? [] : state.bottomCards,
+      extraKnownHiddenCards: [],
+      unknownBottomCount: state.bottomCardsRevealed ? 0 : state.bottomCards.length,
       pinnedHiddenCardsBySeat,
       passedMaxSingleStrengthBySeat,
       cardSingleStrengthFn: (c) => getDdzStrength(c.rank),
@@ -497,6 +625,7 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
     return {
       ...state,
       hands: world.hands,
+      bottomCards: state.bottomCardsRevealed ? state.bottomCards : world.sampledBottom,
     };
   },
 
@@ -505,10 +634,23 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
     const tc = state.tableCombo
       ? `${state.tableCombo.type}:${state.tableCombo.mainValue}:${state.tableCombo.chainLength}:${state.tableCombo.bombPower}:${state.tableComboSeat}`
       : 'free';
-    return `ddz4|${state.phase}|${state.currentTurnSeat}|${state.multiplier}|${tc}|${h.join('|')}`;
+    const bidSig =
+      state.phase === 'bidding'
+        ? `b:${state.highestBid}:${state.highestBidderSeat}:${[0, 1, 2, 3].map((s) => state.bidsBySeat?.[s] ?? '_').join(',')}`
+        : '';
+    return `ddz4|${state.phase}|${state.currentTurnSeat}|${state.multiplier}|${tc}|${bidSig}|${h.join('|')}`;
   },
 
   scoreMoveForOrdering(state: DouDizhuState, move: GameMove): number {
+    if (move.type === 'bid') {
+      const bid = Number(move.meta?.bid ?? 0);
+      const handVal = evaluateDdzHand(state.hands[move.seat]);
+      // Rough strength thresholds for ordering (search evaluates exact EV!)
+      if (handVal >= 95) return bid === 3 ? 95 : bid === 2 ? 80 : bid === 1 ? 65 : 20;
+      if (handVal >= 65) return bid === 2 ? 90 : bid === 1 ? 82 : bid === 3 ? 55 : 40;
+      if (handVal >= 40) return bid === 1 ? 88 : bid === 0 ? 78 : 30;
+      return bid === 0 ? 95 : 25 - bid * 5;
+    }
     if (move.type === 'pass') {
       if (
         state.tableComboSeat !== null &&

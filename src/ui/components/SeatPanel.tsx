@@ -18,10 +18,10 @@ interface SeatPanelProps {
 }
 
 const ROLE_TONES: Record<NonNullable<SeatPanelProps['roleTone']>, string> = {
-  gold: 'bg-amber-400/25 text-amber-200 border-amber-300/60',
-  teal: 'bg-teal-400/22 text-teal-200 border-teal-300/50',
-  rose: 'bg-rose-500/25 text-rose-200 border-rose-400/55',
-  violet: 'bg-violet-500/25 text-violet-200 border-violet-300/55',
+  gold: 'bg-gradient-to-r from-amber-300 via-yellow-300 to-amber-400 text-[#1b1003] border-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.65)]',
+  teal: 'bg-emerald-500/30 text-emerald-100 border-emerald-300/70 shadow-[0_0_8px_rgba(16,185,129,0.28)]',
+  rose: 'bg-rose-500/28 text-rose-100 border-rose-400/60',
+  violet: 'bg-violet-500/28 text-violet-100 border-violet-300/60',
 };
 
 export const SeatPanel: React.FC<SeatPanelProps> = ({
@@ -42,26 +42,31 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
   const fanCards = Math.min(5, Math.max(0, Math.ceil(cardCount / 5)));
 
   const isHorizontal = layout === 'top';
+  const isLandlordOrBanker = roleTag === '地主' || roleTag === '庄家';
 
   if (compact) {
     return (
       <div className="relative flex flex-row items-center select-none">
         {quote && (
           <div
-            className={`absolute z-40 pointer-events-none px-2 py-0.5 rounded-lg salon-glass border-amber-300/50 text-amber-50 text-[9px] font-medium shadow-xl leading-snug truncate ${
+            className={`absolute z-40 pointer-events-none px-2 py-0.5 rounded-lg bg-slate-950/92 border border-amber-300/75 text-amber-50 text-[9px] font-bold shadow-xl leading-snug truncate ${
               layout === 'top'
-                ? 'top-full mt-0.5 left-1/2 -translate-x-1/2 max-w-[165px]'
+                ? 'top-full mt-0.5 left-1/2 -translate-x-1/2 max-w-[175px]'
                 : layout === 'right'
-                  ? 'right-full mr-1 top-1/2 -translate-y-1/2 max-w-[112px]'
-                  : 'left-full ml-1 top-1/2 -translate-y-1/2 max-w-[112px]'
+                  ? 'right-full mr-1 top-1/2 -translate-y-1/2 max-w-[120px]'
+                  : 'left-full ml-1 top-1/2 -translate-y-1/2 max-w-[120px]'
             }`}
           >
-            「{quote}」
+            <span className="text-amber-300 mr-0.5">🔊</span>「{quote}」
           </div>
         )}
         <div
           className={`relative flex flex-row items-center gap-1.5 px-2 py-1 rounded-xl salon-glass transition-all duration-200 ${
-            isActiveTurn ? 'active-turn-ring border-amber-300/80' : 'border-amber-300/25'
+            isActiveTurn
+              ? 'active-turn-ring border-amber-300/80'
+              : isLandlordOrBanker
+                ? 'border-amber-300/80 shadow-[0_0_16px_rgba(251,191,36,0.3)] bg-amber-950/30'
+                : 'border-amber-300/25'
           }`}
         >
           <div className="relative shrink-0">
@@ -70,7 +75,7 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
             )}
             <div
               className={`relative w-7 h-7 rounded-full overflow-hidden border bg-gradient-to-br ${char.ringBg} ${
-                isActiveTurn ? 'border-amber-300' : 'border-amber-200/45'
+                isActiveTurn || isLandlordOrBanker ? 'border-amber-300' : 'border-amber-200/45'
               }`}
             >
               <img src={char.avatar} alt={char.name} draggable={false} className="w-full h-full object-cover" />
@@ -130,15 +135,15 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
       {/* Speech Bubble */}
       {quote && (
         <div
-          className={`absolute z-40 pointer-events-none rounded-xl salon-glass border-amber-300/50 text-amber-50 font-medium shadow-xl max-w-[150px] md:max-w-[235px] w-max leading-snug ${
+          className={`absolute z-40 pointer-events-none rounded-xl bg-slate-950/92 border border-amber-300/75 text-amber-50 font-semibold shadow-[0_6px_24px_rgba(251,191,36,0.3)] max-w-[170px] md:max-w-[250px] w-max leading-snug ${
             layout === 'top'
-              ? '-bottom-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 text-[10px] md:bottom-auto md:top-1/2 md:-translate-y-1/2 md:left-full md:translate-x-0 md:ml-3 md:px-3 md:py-1.5 md:text-xs'
+              ? '-bottom-3 left-1/2 -translate-x-1/2 px-2.5 py-0.5 text-[10px] md:bottom-auto md:top-1/2 md:-translate-y-1/2 md:left-full md:translate-x-0 md:ml-3 md:px-3 md:py-1.5 md:text-xs'
               : layout === 'left'
                 ? 'left-full ml-1.5 md:ml-2.5 top-1 md:top-2 px-2.5 md:px-3 py-1 md:py-1.5 text-[11px] md:text-xs'
                 : 'right-full mr-1.5 md:mr-2.5 top-1 md:top-2 px-2.5 md:px-3 py-1 md:py-1.5 text-[11px] md:text-xs'
           }`}
         >
-          「{quote}」
+          <span className="text-amber-300 mr-1">🔊</span>「{quote}」
         </div>
       )}
 
@@ -149,7 +154,11 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
             ? 'flex-row items-center gap-2 md:gap-3 px-2.5 py-1.5 md:px-3.5 md:py-2'
             : 'flex-col items-center gap-1 px-1.5 py-1.5 md:px-2.5 md:py-2 w-[78px] md:w-[174px]'
         } rounded-xl md:rounded-2xl salon-glass transition-all duration-200 ${
-          isActiveTurn ? 'active-turn-ring border-amber-300/80' : 'border-amber-300/25'
+          isActiveTurn
+            ? 'active-turn-ring border-amber-300/85'
+            : isLandlordOrBanker
+              ? 'border-amber-300/80 shadow-[0_0_24px_rgba(251,191,36,0.3)] bg-amber-950/25'
+              : 'border-amber-300/25'
         }`}
       >
         {/* Portrait */}
@@ -161,7 +170,7 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
             className={`relative ${
               isHorizontal ? 'w-10 h-10 md:w-14 md:h-14' : 'w-10 h-10 md:w-12 md:h-12'
             } rounded-full overflow-hidden border-2 bg-gradient-to-br ${char.ringBg} ${
-              isActiveTurn ? 'border-amber-300' : 'border-amber-200/45'
+              isActiveTurn || isLandlordOrBanker ? 'border-amber-300' : 'border-amber-200/45'
             } shadow-lg`}
           >
             <img
@@ -175,14 +184,14 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
           {/* Role Crown / Badge on portrait corner */}
           {roleTag && (
             <div
-              className={`absolute -bottom-1 left-1/2 -translate-x-1/2 px-2 py-[1px] rounded-full border text-[10px] font-black whitespace-nowrap shadow ${ROLE_TONES[roleTone]}`}
+              className={`absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-[1px] rounded-full border text-[10px] font-black whitespace-nowrap shadow ${ROLE_TONES[roleTone]}`}
             >
-              {roleTag === '地主' || roleTag === '庄家' ? (
+              {isLandlordOrBanker ? (
                 <span className="inline-flex items-center gap-0.5">
-                  <Crown className="w-2.5 h-2.5" />
+                  <Crown className="w-3 h-3" />
                   {roleTag}
                 </span>
-              ) : roleTag === '搭档' ? (
+              ) : roleTag === '搭档' || roleTag === '农民' ? (
                 <span className="inline-flex items-center gap-0.5">
                   <Shield className="w-2.5 h-2.5" />
                   {roleTag}

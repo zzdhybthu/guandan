@@ -670,7 +670,11 @@ export const HandDock: React.FC<HandDockProps> = ({
         onPass();
         return;
       }
-      if (lower === 't' && (phase === 'playing' || phase === 'tribute' || phase === 'burying') && isHumanTurn) {
+      if (
+        lower === 't' &&
+        (phase === 'playing' || phase === 'tribute' || phase === 'burying' || phase === 'bidding') &&
+        isHumanTurn
+      ) {
         e.preventDefault();
         onHint();
         return;

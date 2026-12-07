@@ -649,4 +649,99 @@ describe('Proof 3: Complete Combo Coverage, Structural Evaluation & Tactical Cor
     expect(detAfterPlay.hands.flat().some((c) => c.id === retCard.id)).toBe(false);
     expect(detAfterPlay.hands.flat().length + afterPlayRet.memory.playedCardIds.length).toBe(108);
   });
+
+  it('Guandan return_tribute at N=120 preserves intact pairs/triples/4-bombs over isolated singles', () => {
+    const base = dealGuandanFully(makeTestConfig('guandan'));
+    // Hand with pure isolated singles (4, 6, 10) + pure pair (88) + pure triple (777) + 4-bomb (3333) + high cards
+    const myHand: Card[] = [
+      mkCard('spade', 3, 0), mkCard('heart', 3, 0), mkCard('club', 3, 0), mkCard('diamond', 3, 0),
+      mkCard('club', 4, 0), // Pure isolated single!
+      mkCard('diamond', 6, 0), // Pure isolated single!
+      mkCard('spade', 7, 0), mkCard('heart', 7, 0), mkCard('club', 7, 0), // Pure triple
+      mkCard('spade', 8, 0), mkCard('heart', 8, 0), // Pure pair
+      mkCard('diamond', 10, 0), // Pure isolated single!
+      mkCard('spade', 12, 0), mkCard('heart', 12, 0),
+      mkCard('spade', 13, 0), mkCard('heart', 13, 0), mkCard('club', 13, 0),
+      mkCard('spade', 14, 0), mkCard('heart', 14, 0), mkCard('club', 14, 0),
+      mkCard('spade', 2, 0), mkCard('club', 2, 0), mkCard('diamond', 2, 0),
+      mkCard('joker', 15, 0), mkCard('joker', 15, 1), mkCard('joker', 16, 0), mkCard('joker', 16, 1),
+      mkCard('diamond', 12, 0),
+    ];
+    const usedIds = new Set(myHand.map((c) => c.id));
+    const rest = createDeck(2).filter((c) => !usedIds.has(c.id));
+    const retState: GuandanState = {
+      ...base,
+      phase: 'tribute',
+      currentLevel: 2,
+      tributeTasks: [{ fromSeat: 3, toSeat: 0, stage: 'return', tributedCard: mkCard('joker', 16, 1) }],
+      tributeTransfers: [{ kind: 'tribute', giverSeat: 3, receiverSeat: 0, card: mkCard('joker', 16, 1) }],
+      currentTurnSeat: 0,
+      hands: [myHand, rest.slice(0, 27), rest.slice(27, 54), rest.slice(54, 80)],
+      memory: {
+        ...createEmptyCardMemory(2, 4),
+        remainingCountsBySeat: { 0: 28, 1: 27, 2: 27, 3: 26 },
+      },
+    };
+
+    const res = solveBestMove(GuandanPlugin, retState, 0, {
+      depthN: 120,
+      vision: 'none',
+      determinizationCount: 6,
+      timeBudgetMs: 3500,
+      baseSeed: 88,
+    });
+    expect(res.move.type).toBe('return_tribute');
+    const returnedRank = res.move.cards![0].rank;
+    // MUST return one of the isolated singles (4, 6, or 10) — NEVER break pair 88, triple 777, or bomb 3333!
+    expect([4, 6, 10]).toContain(returnedRank);
+  }, 15000);
+
+  it('Dou Dizhu bidding mode (ddzRolePref=bid) completes auction cleanly with zero unrevealed bottom leakage', () => {
+    const cfg: GameConfig = { ...makeTestConfig('doudizhu'), ddzRolePref: 'bid' };
+    let st = DouDizhuPlugin.createInitialState(cfg);
+    // Deal all 100 cards
+    const hands: Card[][] = [[], [], [], []];
+    st.drawPile.forEach((c, idx) => hands[idx % 4].push(c));
+    st = finalizeDdzDeal({ ...st, drawPile: [], hands });
+    expect(st.phase).toBe('bidding');
+    expect(st.bottomCardsRevealed).toBe(false);
+    expect(st.landlordSeat).toBeNull();
+
+    // Verify ZERO bottom-card & hand leakage during bidding under BOTH 'none' and 'teammate' visions!
+    for (const vis of ['none', 'teammate'] as const) {
+      const det = DouDizhuPlugin.createDeterminizedState(st, 0, vis, 42);
+      expect(det.hands[0].map((c) => c.id)).toEqual(st.hands[0].map((c) => c.id));
+      expect(det.bottomCards.length).toBe(8);
+      // Must conserve all 108 unique cards across 4 hands + 8 sampled bottom cards
+      const allIds = [...det.hands.flat(), ...det.bottomCards].map((c) => c.id);
+      expect(new Set(allIds).size).toBe(108);
+      // Under 'teammate' during bidding (before teams exist!), seat 2 MUST still be hidden (not leaked!)
+      expect(det.hands[2].map((c) => c.id).sort().join(',')).not.toBe(
+        st.hands[2].map((c) => c.id).sort().join(','),
+      );
+    }
+
+    // Complete bidding using AI solver for all 4 seats -> enters 'playing' with valid landlord & 33/25/25/25 hands!
+    let safety = 0;
+    while (st.phase === 'bidding' && safety < 6) {
+      const seat = DouDizhuPlugin.getCurrentSeat(st);
+      const { move } = solveBestMove(DouDizhuPlugin, st, seat, {
+        depthN: 2,
+        vision: 'none',
+        determinizationCount: 2,
+        timeBudgetMs: 400,
+        baseSeed: 10 + safety,
+      });
+      expect(move.type).toBe('bid');
+      st = DouDizhuPlugin.applyMove(st, move);
+      safety++;
+    }
+    expect(st.phase).toBe('playing');
+    expect(st.landlordSeat).not.toBeNull();
+    expect(st.bottomCardsRevealed).toBe(true);
+    expect(st.hands[st.landlordSeat!].length).toBe(33);
+    expect(st.highestBid).toBeGreaterThanOrEqual(1);
+    expect(st.highestBid).toBeLessThanOrEqual(3);
+    expect(st.multiplier).toBe(st.highestBid);
+  });
 });

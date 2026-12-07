@@ -360,6 +360,15 @@ export function evaluateDdzHand(hand: readonly Card[]): number {
 }
 
 export function generateDdzMoves(state: DouDizhuState, seat: number): GameMove[] {
+  if (state.phase === 'bidding') {
+    if (state.currentTurnSeat !== seat) return [];
+    const moves: GameMove[] = [{ type: 'bid', seat, meta: { bid: 0 }, label: '不叫' }];
+    for (let b = state.highestBid + 1; b <= 3; b++) {
+      moves.push({ type: 'bid', seat, meta: { bid: b }, label: `叫 ${b} 分` });
+    }
+    return moves;
+  }
+
   if (state.phase !== 'playing' || state.currentTurnSeat !== seat) return [];
   const hand = state.hands[seat];
   if (hand.length === 0) return [];

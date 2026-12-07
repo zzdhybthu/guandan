@@ -37,7 +37,7 @@ export interface DdzRoundResult {
 
 export interface DouDizhuState {
   gameId: 'doudizhu';
-  phase: 'drawing' | 'playing' | 'round_over';
+  phase: 'drawing' | 'bidding' | 'playing' | 'round_over';
   roundNumber: number;
   players: PlayerMeta[];
 
@@ -46,12 +46,17 @@ export interface DouDizhuState {
   bottomCardsRevealed: boolean;
   drawTurnSeat: number;
   pendingHumanDraw: Card | null;
-  /** Randomly selected card from the 100-card draw pile; whoever draws it becomes Landlord */
+  /** Role assignment mode ('bid' = 叫地主 1~3分, 'draw' = 抽牌定地主, 'landlord'/'peasant' = 指定身份) */
+  rolePref?: 'bid' | 'draw' | 'landlord' | 'peasant';
+  /** Randomly selected card from the 100-card draw pile; whoever draws it becomes Landlord (in non-bid modes) */
   landlordCard: Card;
 
   hands: Card[][]; // 4 seats (1 Landlord vs 3 Peasants)
 
-  /** Landlord & scoring state */
+  /** Bidding & Landlord scoring state */
+  bidStarterSeat?: number;
+  bidsBySeat?: Record<number, number | null>; // null = pending, 0 = 不叫, 1..3 = 叫1..3分
+  highestBidderSeat?: number | null;
   highestBid: number;
   landlordSeat: number | null;
   multiplier: number;

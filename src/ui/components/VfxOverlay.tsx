@@ -145,21 +145,38 @@ export const VfxOverlay: React.FC<{ event: VfxEvent | null }> = ({ event }) => {
   return (
     <div
       key={event.id}
-      className="fixed inset-0 pointer-events-none z-50 flex items-center justify-center"
+      className="fixed inset-0 pointer-events-none z-50 flex items-center justify-center px-3"
     >
       <div
-        className={`animate-vfx-slash w-full max-w-[780px] py-4 border-y ${style.border} flex flex-col items-center justify-center`}
+        className={`animate-vfx-slash w-full max-w-[820px] py-3.5 md:py-4 px-5 md:px-8 border-y ${style.border} backdrop-blur-sm flex items-center justify-center gap-4 md:gap-5`}
       >
-        <div
-          className={`font-serif-jp font-black text-5xl tracking-[0.18em] bg-gradient-to-b ${style.grad} bg-clip-text text-transparent ${style.glow}`}
-        >
-          {event.title}
-        </div>
-        {event.subtitle && (
-          <div className="mt-1.5 text-sm font-semibold tracking-[0.22em] text-amber-100/90 uppercase">
-            ✦ {event.subtitle} ✦
+        {event.actorAvatar && (
+          <div className="relative shrink-0">
+            <div className="w-14 h-14 md:w-18 md:h-18 rounded-full overflow-hidden border-[3px] border-amber-300 shadow-[0_0_22px_rgba(251,191,36,0.7)]">
+              <img src={event.actorAvatar} alt={event.actorName ?? ''} className="w-full h-full object-cover" />
+            </div>
+            <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-2 py-0 rounded-full bg-amber-400 text-[#1b1003] text-[9px] font-black whitespace-nowrap shadow">
+              🔊 {event.actorName ?? '发言'}
+            </div>
           </div>
         )}
+        <div className={`flex flex-col ${event.actorAvatar ? 'items-start text-left' : 'items-center text-center'}`}>
+          {!event.actorAvatar && event.actorName && (
+            <div className="px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/60 text-amber-100 text-[11px] font-black mb-1">
+              🔊 {event.actorName}
+            </div>
+          )}
+          <div
+            className={`font-serif-jp font-black text-2xl sm:text-3xl md:text-5xl tracking-[0.14em] bg-gradient-to-b ${style.grad} bg-clip-text text-transparent ${style.glow}`}
+          >
+            {event.title}
+          </div>
+          {event.subtitle && (
+            <div className="mt-1 text-xs md:text-sm font-semibold tracking-[0.16em] text-amber-100/95">
+              ✦ {event.subtitle} ✦
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
