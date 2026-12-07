@@ -195,12 +195,15 @@ export const HandDock: React.FC<HandDockProps> = ({
   const slotStepPx = useMemo(() => {
     if (!useCompactCard) {
       const n = Math.max(1, slots.length);
-      if (n <= 10) return 72;
-      if (n <= 15) return 58;
-      if (n <= 20) return 46;
-      if (n <= 25) return 40;
-      if (n <= 28) return 37;
-      return 33;
+      let ideal = 33;
+      if (n <= 10) ideal = 72;
+      else if (n <= 15) ideal = 58;
+      else if (n <= 20) ideal = 46;
+      else if (n <= 25) ideal = 40;
+      else if (n <= 28) ideal = 37;
+      if (n <= 1) return cardWidth;
+      const maxFit = Math.floor((Math.max(320, vp.width - 40) - cardWidth) / (n - 1));
+      return Math.max(24, Math.min(ideal, maxFit));
     }
     const availW = Math.max(240, vp.width - 20);
     if (maxRowSlots <= 1) return cardWidth;
@@ -869,12 +872,13 @@ export const HandDock: React.FC<HandDockProps> = ({
               {hintSettingsOpen && onUpdateHintConfig && (() => {
                 const panel = (
                   <div
+                    data-testid="handdock-hint-panel"
                     onClick={(e) => e.stopPropagation()}
                     className={`${
                       vp.width >= 1024
-                        ? 'absolute left-1/2 -translate-x-1/2 bottom-full mb-2.5 z-[80]'
-                        : 'relative z-[96]'
-                    } w-[min(324px,calc(100%-24px))] max-h-[90%] overflow-y-auto rounded-2xl salon-glass border-amber-300/55 p-3.5 md:p-4 shadow-2xl space-y-2.5 text-left`}
+                        ? 'absolute left-1/2 -translate-x-1/2 bottom-full mb-2.5 z-[80] w-[336px] max-h-[80vh]'
+                        : 'relative z-[96] w-[min(324px,calc(100%-24px))] max-h-[90%]'
+                    } overflow-y-auto rounded-2xl salon-glass border-amber-300/55 p-3.5 md:p-4 shadow-2xl space-y-2.5 text-left`}
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="flex items-center gap-1.5 font-bold text-amber-100 whitespace-nowrap">

@@ -1484,13 +1484,13 @@ export const GameTable: React.FC<GameTableProps> = ({
             }`}
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            {vp.width >= 1024 && <span>大厅</span>}
+            {vp.width >= 1200 && <span>大厅</span>}
           </button>
 
           {vp.width >= 460 && (
             <div className="flex items-center gap-1.5 px-2 lg:px-3 py-1 rounded-xl bg-amber-400/15 border border-amber-300/40 whitespace-nowrap shrink-0">
               <span className="font-serif-jp font-black text-xs lg:text-sm text-amber-200">{plugin.nameZh}</span>
-              {vp.width >= 1024 && (
+              {vp.width >= 1200 && (
                 <>
                   <span className="text-white/25">|</span>
                   <span className="text-xs text-amber-100/90 font-semibold">第{state.roundNumber}局</span>
@@ -1508,18 +1508,18 @@ export const GameTable: React.FC<GameTableProps> = ({
             >
               {vp.width < 460 && <span className="font-serif-jp font-black text-amber-200">掼蛋</span>}
               <span className="text-teal-300 font-bold">
-                {vp.width >= 1024 && <span>我方打 </span>}{RANK_LABELS[state.teamLevels[0]]}
+                {vp.width >= 1200 && <span>我方打 </span>}{RANK_LABELS[state.teamLevels[0]]}
               </span>
               <span className="text-slate-500">:</span>
               <span className="text-rose-300 font-bold">
-                {vp.width >= 1024 && <span>敌方打 </span>}{RANK_LABELS[state.teamLevels[1]]}
+                {vp.width >= 1200 && <span>敌方打 </span>}{RANK_LABELS[state.teamLevels[1]]}
               </span>
               <span className="text-white/20">|</span>
               <span className="text-amber-300 font-black flex items-center gap-0.5">
-                {vp.width >= 1024 && <Sparkles className="w-3 h-3" />}
-                {vp.width >= 1024 && <span>当前级牌：</span>}♥{RANK_LABELS[state.currentLevel]}
+                {vp.width >= 1200 && <Sparkles className="w-3 h-3" />}
+                {vp.width >= 1200 && <span>当前级牌：</span>}♥{RANK_LABELS[state.currentLevel]}
               </span>
-              {state.phase === 'drawing' && state.starterCard && vp.width >= 1024 && (
+              {state.phase === 'drawing' && state.starterCard && vp.width >= 1200 && (
                 <>
                   <span className="text-white/20">|</span>
                   <span className="text-sky-200 font-bold">
@@ -1646,7 +1646,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             }`}
           >
             <Calculator className="w-3.5 h-3.5 text-amber-300" />
-            {vp.width >= 1024 && <span>记牌器</span>}
+            {vp.width >= 1200 && <span>记牌器</span>}
           </button>
 
           <button
@@ -1666,7 +1666,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             }`}
           >
             <Brain className="w-3.5 h-3.5 text-sky-300" />
-            {vp.width >= 1024 && <span>AI推演</span>}
+            {vp.width >= 1200 && <span>AI推演</span>}
           </button>
 
           {vp.width >= 640 && (
@@ -1677,7 +1677,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               className="flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-pink-100 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
             >
               <Sparkles className="w-3.5 h-3.5 text-pink-300" />
-              {vp.width >= 1024 && <span>图鉴</span>}
+              {vp.width >= 1200 && <span>图鉴</span>}
             </button>
           )}
 
@@ -1689,7 +1689,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               className="flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
             >
               <BookOpen className="w-3.5 h-3.5 text-amber-300" />
-              {vp.width >= 1024 && <span>规则</span>}
+              {vp.width >= 1200 && <span>规则</span>}
             </button>
           )}
 
@@ -1719,7 +1719,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             }`}
           >
             {voiceEnabled ? <Mic className="w-3.5 h-3.5 text-rose-300" /> : <MicOff className="w-3.5 h-3.5" />}
-            {vp.width >= 1024 && <span>语音包</span>}
+            {vp.width >= 1200 && <span>语音包</span>}
           </button>
 
           {vp.width >= 640 && (
@@ -1876,7 +1876,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               className={`flex ${
                 vp.isCompactHeight
                   ? 'flex-row items-center gap-2 self-center'
-                  : 'flex-col md:flex-row items-start md:items-center gap-1.5 md:gap-5 self-start mt-1'
+                  : 'flex-col md:flex-row items-start md:items-center gap-1.5 md:gap-5 self-start md:self-center mt-1 md:-mt-16'
               } shrink-0`}
             >
               {!vp.isCompactHeight && (
@@ -1957,7 +1957,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               className={`flex ${
                 vp.isCompactHeight
                   ? 'flex-row items-center gap-2 self-center'
-                  : 'flex-col-reverse md:flex-row items-end md:items-center gap-1.5 md:gap-5 self-start mt-1'
+                  : 'flex-col-reverse md:flex-row items-end md:items-center gap-1.5 md:gap-5 self-start md:self-center mt-1 md:-mt-16'
               } shrink-0`}
             >
               <div className="min-w-[60px] md:min-w-[140px] flex items-center justify-end">

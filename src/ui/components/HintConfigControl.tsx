@@ -48,12 +48,13 @@ export const HintConfigControl: React.FC<HintConfigControlProps> = ({
 
   const panelBody = (
     <div
+      data-testid="hint-config-panel"
       onClick={(e) => e.stopPropagation()}
       className={`${
         vp.width >= 1024
-          ? `${placement === 'up' ? 'absolute left-0 bottom-full mb-2.5' : 'absolute right-0 top-full mt-2.5'} z-[80]`
-          : 'relative z-[96]'
-      } w-[min(324px,calc(100%-24px))] max-h-[90%] overflow-y-auto rounded-2xl salon-glass border-amber-300/55 p-3.5 md:p-4 shadow-2xl space-y-2.5 text-left`}
+          ? `${placement === 'up' ? 'absolute left-0 bottom-full mb-2.5' : 'absolute right-0 top-full mt-2.5'} z-[80] w-[336px] max-h-[80vh]`
+          : 'relative z-[96] w-[min(324px,calc(100%-24px))] max-h-[90%]'
+      } overflow-y-auto rounded-2xl salon-glass border-amber-300/55 p-3.5 md:p-4 shadow-2xl space-y-2.5 text-left`}
     >
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="flex items-center gap-1.5 font-bold text-amber-100 whitespace-nowrap">

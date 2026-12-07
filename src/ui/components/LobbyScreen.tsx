@@ -71,11 +71,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   };
 
   return (
-    <div
-      className={`relative w-full h-full ${
-        vp.isCompactHeight || vp.width < 1024 ? 'overflow-y-auto' : 'overflow-hidden'
-      } flex flex-col justify-between`}
-    >
+    <div className="relative w-full h-full overflow-y-auto flex flex-col justify-between">
       {/* Alchemical Chemical-Element Observatory Salon Backdrop */}
       <img
         src={assetUrl('assets/bg-salon.jpg')}
@@ -209,7 +205,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       {/* Center Content Container */}
       <main
         className={`relative z-20 flex-1 flex flex-col max-w-[1260px] w-full mx-auto px-4 md:px-8 py-2 gap-4 md:gap-5 ${
-          vp.isCompactHeight || vp.width < 1024 ? 'justify-start pb-6' : 'justify-center pb-2'
+          vp.height >= 780 && vp.width >= 1024 ? 'justify-center pb-2' : 'justify-start pb-6'
         }`}
       >
         {/* Step 1: Game Mode Selector */}

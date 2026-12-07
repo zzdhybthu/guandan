@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { GameId } from '../../engine/core/types';
 import { BookOpen, Hand, Keyboard, Sparkles, X } from 'lucide-react';
 
@@ -10,6 +10,15 @@ interface RulesModalProps {
 
 export const RulesModal: React.FC<RulesModalProps> = ({ open, defaultTab = 'guandan', onClose }) => {
   const [tab, setTab] = useState<GameId | 'controls'>(defaultTab);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
