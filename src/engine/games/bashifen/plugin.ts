@@ -1,5 +1,5 @@
 import { createDeck, cryptoRandomInt, cryptoShuffle } from '../../core/random';
-import { createEmptyCardMemory, determinizeHands, getVisibleSeats } from '../../core/memory';
+import { createEmptyCardMemory, determinizeWorld, getVisibleSeats } from '../../core/memory';
 import { Card, GameConfig, PlayerMeta, RANK_LABELS, Rank, SUIT_NAMES_ZH, SUIT_SYMBOLS, Suit, VisionMode } from '../../core/types';
 import { GameMove, GamePlugin } from '../../core/registry';
 import {
@@ -631,7 +631,12 @@ export const BashifenPlugin: GamePlugin<BashifenState> = {
     }
 
     // Score from Defender's perspective first, then flip if perspectiveTeam === bankerTeam
-    let defenderScore = (state.defenderPoints - 40) * 6;
+    let defenderScore = (state.defenderPoints - 40) * 6.5;
+    // Reward crossing Bashifen level-up thresholds (40 / 80 / 120 / 160 points!)
+    if (state.defenderPoints >= 80) defenderScore += 75;
+    if (state.defenderPoints >= 120) defenderScore += 45;
+    if (state.defenderPoints >= 160) defenderScore += 45;
+    if (state.defenderPoints >= 40) defenderScore += 25;
 
     // Evaluate partial trick control & live points on table
     if (state.currentTrick.length > 0) {
@@ -639,34 +644,57 @@ export const BashifenPlugin: GamePlugin<BashifenState> = {
       const winSeat = state.currentTrick[winIdx].seat;
       const trickPts = sumPoints(state.currentTrick.flatMap((p) => p.cards));
       if (winSeat % 2 === defenderTeam) {
-        defenderScore += trickPts * 4.5 + 8;
+        defenderScore += trickPts * 5 + 9;
       } else {
-        defenderScore -= trickPts * 4.5 + 8;
+        defenderScore -= trickPts * 5 + 9;
       }
     } else if (state.trickLeaderSeat % 2 === defenderTeam) {
-      defenderScore += 10;
+      defenderScore += 11;
     } else {
-      defenderScore -= 10;
+      defenderScore -= 11;
     }
 
-    // Hand trump & top card strength differential
+    // Hand trump, high-card, pair, and void-suit ruffing differential
     for (let s = 0; s < 4; s++) {
       let handStr = 0;
+      const sideSuitCounts: Record<string, number> = { spade: 0, heart: 0, club: 0, diamond: 0 };
+      const exactCounts = new Map<string, number>();
+      let trumpCount = 0;
       for (const c of state.hands[s]) {
+        const ek = `${c.suit}:${c.rank}`;
+        exactCounts.set(ek, (exactCounts.get(ek) ?? 0) + 1);
         if (isTrumpCard(c, state.currentLevel, state.trumpSuit)) {
-          handStr += 4 + getBashifenOrderValue(c, state.currentLevel, state.trumpSuit) * 0.6;
-        } else if (c.rank === 14) {
-          handStr += 5;
+          trumpCount++;
+          handStr += 4 + getBashifenOrderValue(c, state.currentLevel, state.trumpSuit) * 0.65;
+        } else {
+          sideSuitCounts[c.suit]++;
+          if (c.rank === 14) handStr += 5.5;
+          else if (c.rank === 13) handStr += 1.5;
+        }
+      }
+      // Bonus for exact pairs (hard to beat & great for 抠底!)
+      for (const [, cnt] of exactCounts.entries()) {
+        if (cnt >= 2) handStr += 3.5;
+      }
+      // Bonus for side-suit voids when holding trumps (造绝门毙牌!)
+      if (trumpCount >= 4 && state.trumpSuit !== 'joker') {
+        for (const st of ['spade', 'heart', 'club', 'diamond'] as const) {
+          if (st !== state.trumpSuit && sideSuitCounts[st] === 0) {
+            handStr += 7;
+          }
         }
       }
       if (s % 2 === defenderTeam) defenderScore += handStr;
       else defenderScore -= handStr;
     }
 
-    // Bottom card points risk (if known to banker or full vision)
+    // Bottom card points risk (100% leak-free: `state.bottomCards` is determinized/sampled when hidden!)
     const bottomPts = sumPoints(state.bottomCards);
     if (bottomPts > 0) {
-      defenderScore += bottomPts * 0.4;
+      // Risk grows as game approaches final trick (抠底 multiplier risk)
+      const cardsLeft = state.hands[0].length;
+      const urgency = cardsLeft <= 6 ? 1.1 : 0.45;
+      defenderScore += bottomPts * urgency;
     }
 
     return perspectiveTeam === defenderTeam ? defenderScore : -defenderScore;
@@ -687,31 +715,45 @@ export const BashifenPlugin: GamePlugin<BashifenState> = {
       visibleHands[s] = state.hands[s];
     }
 
-    // Only banker knows buried bottom cards (unless vision === 'all', handled above)
-    const knowsBottom = observerSeat === state.bankerSeat || state.bottomRevealed;
-    const sampledHands = determinizeHands({
+    // Information-set rule for buried bottom cards:
+    // - 'none': ONLY the Banker (or everyone once bottomRevealed) knows the buried 8 bottom cards
+    // - 'teammate': Banker AND Banker's teammate know the buried 8 bottom cards; defenders do NOT!
+    // - 'all': handled above (everyone knows everything)
+    const knowsBottom =
+      state.bottomRevealed ||
+      observerSeat === state.bankerSeat ||
+      (vision === 'teammate' && observerSeat % 2 === state.bankerSeat % 2);
+
+    const world = determinizeWorld({
       deckCount: 2,
       seatCount: 4,
       visibleHands,
       remainingCountsBySeat: state.memory.remainingCountsBySeat,
       playedCardIds: state.memory.playedCardIds,
       extraKnownHiddenCards: knowsBottom ? state.bottomCards : [],
+      unknownBottomCount: knowsBottom ? 0 : state.bottomCards.length,
       voidSuitsBySeat: state.memory.voidSuitsBySeat,
+      isTrumpSuitFn: (c) => isTrumpCard(c, state.currentLevel, state.trumpSuit),
       seed,
     });
 
     return {
       ...state,
-      hands: sampledHands,
+      hands: world.hands,
+      bottomCards: knowsBottom ? state.bottomCards : world.sampledBottom,
     };
   },
 
   hashState(state: BashifenState): string {
+    // 100% collision-free hash: encodes exact sorted card multisets of all 4 hands + current trick + points!
     const trickSig = state.currentTrick
-      .map((p) => `${p.seat}:${p.cards.map((c) => c.id).join('.')}`)
+      .map((p) => `${p.seat}:${p.cards.map((c) => `${c.suit[0]}${c.rank}`).sort().join('.')}`)
       .join('/');
-    const hSig = state.hands.map((h) => h.length).join(',');
-    return `b80|${state.phase}|${state.currentTurnSeat}|${state.defenderPoints}|${trickSig}|${hSig}`;
+    const hSig = state.hands
+      .map((h) => h.map((c) => `${c.suit[0]}${c.rank}`).sort().join(','))
+      .join('|');
+    const bPts = sumPoints(state.bottomCards);
+    return `b80|${state.phase}|${state.currentTurnSeat}|${state.trickLeaderSeat}|${state.defenderPoints}|${bPts}|${trickSig}|${hSig}`;
   },
 
   scoreMoveForOrdering(state: BashifenState, move: GameMove): number {

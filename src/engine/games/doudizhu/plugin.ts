@@ -1,9 +1,9 @@
 import { createDeck, cryptoRandomInt, cryptoShuffle } from '../../core/random';
-import { createEmptyCardMemory, determinizeHands, getVisibleSeats } from '../../core/memory';
+import { createEmptyCardMemory, determinizeWorld, getVisibleSeats } from '../../core/memory';
 import { Card, GameConfig, PlayerMeta, RANK_LABELS, SUIT_SYMBOLS, VisionMode } from '../../core/types';
 import { GameMove, GamePlugin } from '../../core/registry';
 import { DdzCombo, DouDizhuState } from './types';
-import { analyzeDdzCombo, canDdzBeat } from './rules';
+import { analyzeDdzCombo, canDdzBeat, getDdzStrength } from './rules';
 import { evaluateDdzHand, generateDdzMoves } from './moves';
 
 export function buildDdzPlayers(config: GameConfig): PlayerMeta[] {
@@ -249,6 +249,12 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
       2: state.memory.playedBySeat[2].slice(),
       3: state.memory.playedBySeat[3].slice(),
     };
+    const passedOnRanksBySeat: Record<number, number[]> = {
+      0: state.memory.passedOnRanksBySeat[0].slice(),
+      1: state.memory.passedOnRanksBySeat[1].slice(),
+      2: state.memory.passedOnRanksBySeat[2].slice(),
+      3: state.memory.passedOnRanksBySeat[3].slice(),
+    };
 
     let multiplier = state.multiplier;
     let tableCombo = state.tableCombo;
@@ -347,6 +353,14 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
     } else {
       if (state.tableCombo === null) return state;
       lastPlayBySeat[move.seat] = { type: 'pass', label: '不出' };
+      // Record enemy-single pass signal for card counting
+      if (
+        state.tableCombo.type === 'single' &&
+        state.tableComboSeat !== null &&
+        state.players[state.tableComboSeat].team !== state.players[move.seat].team
+      ) {
+        passedOnRanksBySeat[move.seat].push(state.tableCombo.mainValue);
+      }
       if (nextSeat === tableComboSeat) {
         tableCombo = null;
         tableComboSeat = null;
@@ -367,6 +381,7 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
         ...state.memory,
         playedCardIds,
         playedBySeat,
+        passedOnRanksBySeat,
         remainingCountsBySeat: {
           0: hands[0].length,
           1: hands[1].length,
@@ -396,17 +411,31 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
     }
 
     const landlord = state.landlordSeat ?? 0;
-    const landlordVal = evaluateDdzHand(state.hands[landlord]);
+    const landlordHand = state.hands[landlord];
+    const landlordUrgency = landlordHand.length > 0 && landlordHand.length <= 4 ? (5 - landlordHand.length) * 12 : 0;
+    const landlordVal = evaluateDdzHand(landlordHand) + landlordUrgency;
+
     const peasants = [0, 1, 2, 3].filter((s) => s !== landlord);
-    const pVals = peasants.map((s) => evaluateDdzHand(state.hands[s])).sort((a, b) => b - a);
+    const pVals = peasants
+      .map((s) => {
+        const h = state.hands[s];
+        const urg = h.length > 0 && h.length <= 4 ? (5 - h.length) * 11 : 0;
+        return evaluateDdzHand(h) + urg;
+      })
+      .sort((a, b) => b - a);
 
     // 3 Peasants win as soon as ANY Peasant empties hand -> strongly weight closest Peasant
-    let team1Score = landlordVal * 1.25;
-    let team0Score = pVals[0] * 0.8 + pVals[1] * 0.3 + pVals[2] * 0.15;
+    let team1Score = landlordVal * 1.28;
+    let team0Score = pVals[0] * 0.9 + pVals[1] * 0.32 + pVals[2] * 0.14;
 
     if (state.tableCombo === null && state.currentTurnSeat >= 0) {
-      if (state.currentTurnSeat === landlord) team1Score += 16;
-      else team0Score += 16;
+      const tempo = state.hands[state.currentTurnSeat].length <= 5 ? 24 : 16;
+      if (state.currentTurnSeat === landlord) team1Score += tempo;
+      else team0Score += tempo;
+    } else if (state.tableComboSeat !== null) {
+      const ctrl = state.hands[state.tableComboSeat].length <= 4 ? 14 : 7;
+      if (state.tableComboSeat === landlord) team1Score += ctrl;
+      else team0Score += ctrl;
     }
 
     const diff = team0Score - team1Score;
@@ -428,19 +457,46 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
       visibleHands[s] = state.hands[s];
     }
 
-    const sampledHands = determinizeHands({
+    // Publicly revealed 8 bottom cards are known to ALL players once revealed;
+    // whichever of them have NOT been played yet are publicly known to still be in Landlord's hand!
+    const pinnedHiddenCardsBySeat: Record<number, readonly Card[]> = {};
+    if (
+      state.bottomCardsRevealed &&
+      state.landlordSeat !== null &&
+      !visibleSeats.has(state.landlordSeat)
+    ) {
+      const playedSet = new Set(state.memory.playedCardIds);
+      const stillHeldBottom = state.bottomCards.filter((c) => !playedSet.has(c.id));
+      if (stillHeldBottom.length > 0) {
+        pinnedHiddenCardsBySeat[state.landlordSeat] = stillHeldBottom;
+      }
+    }
+
+    const passedMaxSingleStrengthBySeat: Record<number, number> = {};
+    for (let s = 0; s < 4; s++) {
+      if (visibleSeats.has(s)) continue;
+      const arr = state.memory.passedOnRanksBySeat[s];
+      if (arr && arr.length > 0) {
+        passedMaxSingleStrengthBySeat[s] = Math.min(...arr);
+      }
+    }
+
+    const world = determinizeWorld({
       deckCount: 2,
       seatCount: 4,
       visibleHands,
       remainingCountsBySeat: state.memory.remainingCountsBySeat,
       playedCardIds: state.memory.playedCardIds,
       extraKnownHiddenCards: state.bottomCardsRevealed ? [] : state.bottomCards,
+      pinnedHiddenCardsBySeat,
+      passedMaxSingleStrengthBySeat,
+      cardSingleStrengthFn: (c) => getDdzStrength(c.rank),
       seed,
     });
 
     return {
       ...state,
-      hands: sampledHands,
+      hands: world.hands,
     };
   },
 
@@ -449,32 +505,41 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
     const tc = state.tableCombo
       ? `${state.tableCombo.type}:${state.tableCombo.mainValue}:${state.tableCombo.chainLength}:${state.tableCombo.bombPower}:${state.tableComboSeat}`
       : 'free';
-    return `ddz4|${state.phase}|${state.currentTurnSeat}|${tc}|${h.join('|')}`;
+    return `ddz4|${state.phase}|${state.currentTurnSeat}|${state.multiplier}|${tc}|${h.join('|')}`;
   },
 
   scoreMoveForOrdering(state: DouDizhuState, move: GameMove): number {
-    if (move.type === 'bid') {
-      const score = Number(move.meta?.score ?? 0);
-      const strength = evaluateDdzHand(state.hands[move.seat]);
-      const desired = strength > 45 ? 3 : strength > 26 ? 2 : strength > 12 ? 1 : 0;
-      return 100 - Math.abs(score - desired) * 25;
-    }
     if (move.type === 'pass') {
       if (
         state.tableComboSeat !== null &&
         state.players[state.tableComboSeat].team === state.players[move.seat].team &&
-        state.tableCombo &&
-        (state.tableCombo.bombPower > 0 || state.tableCombo.mainValue >= 13)
+        state.tableCombo
       ) {
-        return 84;
+        const partnerCards = state.hands[state.tableComboSeat].length;
+        if (
+          state.tableCombo.bombPower > 0 ||
+          state.tableCombo.cardCount >= 2 ||
+          state.tableCombo.mainValue >= 12 ||
+          partnerCards <= 5
+        ) {
+          return 90;
+        }
+        return 54;
       }
-      return 12;
+      return 28;
     }
     const combo = move.meta?.combo as DdzCombo | undefined;
     if (!combo) return 50;
     if (move.cards && move.cards.length === state.hands[move.seat].length) return 1000;
-    if (combo.bombPower > 0) return 32 - combo.bombPower;
-    if (state.tableCombo === null) return 65 + combo.cardCount * 6 - combo.mainValue * 1.4;
-    return 72 - combo.mainValue * 2 + combo.cardCount * 3;
+
+    const myTeam = state.players[move.seat].team;
+    const enemyUrgent = [0, 1, 2, 3].some(
+      (s) => state.players[s].team !== myTeam && state.hands[s].length > 0 && state.hands[s].length <= 3,
+    );
+
+    if (combo.bombPower > 0) return (enemyUrgent ? 78 : 40) - combo.bombPower * 0.8;
+    if (state.tableCombo === null) return 64 + combo.cardCount * 6 - combo.mainValue * 1.4;
+    if (enemyUrgent && combo.type === 'single') return 74 + combo.mainValue * 1.2;
+    return 72 - combo.mainValue * 1.8 + combo.cardCount * 3;
   },
 };

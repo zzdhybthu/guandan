@@ -48,50 +48,71 @@ export function generateBashifenMoves(state: BashifenState, seat: number): GameM
 
 function generateSmartBuryCandidates(hand: readonly Card[], level: Rank, trump: Suit | null): Card[][] {
   const nonTrump = hand.filter((c) => !isTrumpCard(c, level, trump));
-  const trumpCards = hand.filter((c) => isTrumpCard(c, level, trump));
 
-  // Count non-trump suits to find short suits for creating voids (造绝门)
+  // Count non-trump suits and pair membership so we don't needlessly split Aces/pairs/tractors
   const bySuit = new Map<Suit, Card[]>();
+  const exactCount = new Map<string, number>();
+  for (const c of hand) {
+    const k = `${c.suit}:${c.rank}`;
+    exactCount.set(k, (exactCount.get(k) ?? 0) + 1);
+  }
   for (const c of nonTrump) {
     const arr = bySuit.get(c.suit) ?? [];
     arr.push(c);
     bySuit.set(c.suit, arr);
   }
 
-  const scoreForBury = (c: Card, preferVoidSuit?: Suit): number => {
+  const scoreForBury = (c: Card, opts?: { voidSuit?: Suit; allowSmallPoints?: boolean; keepPairs?: boolean }): number => {
     let s = 0;
-    if (isTrumpCard(c, level, trump)) s += 200; // Never bury trumps unless forced
-    if (c.rank === 14) s += 65; // Keep Aces!
+    if (isTrumpCard(c, level, trump)) s += 240; // Never bury trumps unless forced
+    if (c.rank === 14) s += 75; // Keep Aces!
     const pts = getCardPoints(c);
-    // Avoid burying points (unless tiny safe choice)
-    s += pts * 3.5;
+    s += pts * (opts?.allowSmallPoints ? 1.2 : 4.2);
+    if (opts?.keepPairs && (exactCount.get(`${c.suit}:${c.rank}`) ?? 0) >= 2) {
+      s += 28;
+    }
     s += getBashifenOrderValue(c, level, trump) * 2;
-    if (preferVoidSuit && c.suit === preferVoidSuit) s -= 40;
+    if (opts?.voidSuit && c.suit === opts.voidSuit) s -= 52;
     return s;
   };
 
-  // Candidate 1: Lowest non-point non-trump cards
-  const c1 = hand
-    .slice()
-    .sort((a, b) => scoreForBury(a) - scoreForBury(b))
-    .slice(0, 8);
+  const candidates: Card[][] = [];
+  const seen = new Set<string>();
+  const addCandidate = (cards: Card[]) => {
+    if (cards.length !== 8) return;
+    const sig = cards.map((c) => c.id).sort().join(',');
+    if (!seen.has(sig)) {
+      seen.add(sig);
+      candidates.push(cards);
+    }
+  };
 
-  const candidates: Card[][] = [c1];
+  // Candidate 1: Lowest non-point non-trump cards (preserving pairs & Aces)
+  addCandidate(
+    hand.slice().sort((a, b) => scoreForBury(a, { keepPairs: true }) - scoreForBury(b, { keepPairs: true })).slice(0, 8),
+  );
 
-  // Candidate 2: Void the shortest non-trump suit if size <= 8
+  // Candidate 2: Pure lowest non-point non-trump cards
+  addCandidate(hand.slice().sort((a, b) => scoreForBury(a) - scoreForBury(b)).slice(0, 8));
+
+  // Candidates 3..5: Void each viable short non-trump suit (length <= 8)
   const shortSuits = Array.from(bySuit.entries())
-    .filter(([, arr]) => arr.length >= 2 && arr.length <= 8)
+    .filter(([, arr]) => arr.length >= 1 && arr.length <= 8)
     .sort((a, b) => a[1].length - b[1].length);
 
-  if (shortSuits.length > 0 && trumpCards.length >= 7) {
-    const voidSuit = shortSuits[0][0];
-    const c2 = hand
-      .slice()
-      .sort((a, b) => scoreForBury(a, voidSuit) - scoreForBury(b, voidSuit))
-      .slice(0, 8);
-    const sig1 = c1.map((c) => c.id).sort().join(',');
-    const sig2 = c2.map((c) => c.id).sort().join(',');
-    if (sig1 !== sig2) candidates.push(c2);
+  for (const [voidSuit] of shortSuits.slice(0, 3)) {
+    addCandidate(
+      hand
+        .slice()
+        .sort((a, b) => scoreForBury(a, { voidSuit, keepPairs: true }) - scoreForBury(b, { voidSuit, keepPairs: true }))
+        .slice(0, 8),
+    );
+    addCandidate(
+      hand
+        .slice()
+        .sort((a, b) => scoreForBury(a, { voidSuit, allowSmallPoints: true }) - scoreForBury(b, { voidSuit, allowSmallPoints: true }))
+        .slice(0, 8),
+    );
   }
 
   return candidates;
@@ -150,6 +171,17 @@ function generateBashifenLeadMoves(
     if (sorted.length > 0) {
       pushMove([sorted[0]]);
       pushMove([sorted[sorted.length - 1]]);
+    }
+    // Consider high-card multi-component Throw (甩牌) when holding dominant top cards of a suit
+    if (comps.length >= 2) {
+      const topComps = comps
+        .slice()
+        .sort((a, b) => b.orderValue - a.orderValue)
+        .filter((c) => c.orderValue >= 11);
+      if (topComps.length >= 2) {
+        const throwCards = topComps.slice(0, 2).flatMap((c) => c.cards);
+        pushMove(throwCards);
+      }
     }
   }
 
@@ -236,8 +268,8 @@ function generateBashifenFollowMoves(
         for (const pr of pairs) candidateCardSets.push(pr);
       }
 
-      // Build compliant followings: take required tractors/pairs first, fill remainder low or point-rich
-      const buildCompliant = (preferHigh: boolean): Card[] => {
+      // Build compliant followings: take required tractors/pairs first, fill remainder low, high, or point-rich!
+      const buildCompliant = (mode: 'low' | 'high' | 'points'): Card[] => {
         const chosen: Card[] = [];
         const usedIds = new Set<string>();
         const add = (cs: Card[]) => {
@@ -249,8 +281,8 @@ function generateBashifenFollowMoves(
           }
         };
 
-        const orderedTractors = preferHigh ? tractors.slice().reverse() : tractors.slice();
-        const orderedPairs = preferHigh ? pairs.slice().reverse() : pairs.slice();
+        const orderedTractors = mode === 'high' ? tractors.slice().reverse() : tractors.slice();
+        const orderedPairs = mode === 'high' ? pairs.slice().reverse() : pairs.slice();
         const leadHasTractor = leadAnalysis.components.some((c) => c.type === 'tractor');
         const leadHasPair = leadAnalysis.components.some((c) => c.type === 'pair' || c.type === 'tractor');
 
@@ -271,16 +303,25 @@ function generateBashifenFollowMoves(
             }
           }
         }
-        const remPool = preferHigh ? singlesAsc.slice().reverse() : singlesAsc;
+        const remPool =
+          mode === 'high'
+            ? singlesAsc.slice().reverse()
+            : mode === 'points'
+              ? singlesAsc
+                  .slice()
+                  .sort(
+                    (a, b) =>
+                      getCardPoints(b) - getCardPoints(a) ||
+                      getBashifenOrderValue(a, level, trump) - getBashifenOrderValue(b, level, trump),
+                  )
+              : singlesAsc;
         add(remPool);
         return chosen;
       };
 
-      candidateCardSets.push(buildCompliant(false));
-      candidateCardSets.push(buildCompliant(true));
-      // Point-feeding compliant variant (keep pairs, add points)
-      const pointFill = buildCompliant(false);
-      if (pointFill.length === leadCount) candidateCardSets.push(pointFill);
+      candidateCardSets.push(buildCompliant('low'));
+      candidateCardSets.push(buildCompliant('high'));
+      candidateCardSets.push(buildCompliant('points'));
     } else if (handInSuit.length === 0) {
       // Completely void in led suit: try trump ruff (if structure matches) + off-suit discards!
       const trumps = handOther.filter((c) => getEffectiveSuit(c, level, trump) === 'trump');

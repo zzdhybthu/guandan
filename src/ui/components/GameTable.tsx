@@ -13,6 +13,7 @@ import {
   VisionMode,
 } from '../../engine/core/types';
 import { AnyGameState, getGamePlugin } from '../../engine';
+import { getMoveKey } from '../../engine/ai/solver';
 import { assetUrl } from '../assetUrl';
 import { SalonEmblem } from './SalonEmblem';
 import { GameMove } from '../../engine/core/registry';
@@ -87,6 +88,8 @@ import {
   Crown,
   Eye,
   History,
+  Lightbulb,
+  Loader2,
   MessageCircle,
   Mic,
   MicOff,
@@ -1183,27 +1186,29 @@ export const GameTable: React.FC<GameTableProps> = ({
         setHintLoading(false);
 
         const ranked: GameMove[] = [];
-        const seenLabels = new Set<string>();
+        const seenKeys = new Set<string>();
         const pushUnique = (mv: GameMove | undefined) => {
           if (!mv) return;
-          const sig = `${mv.type}|${mv.label}|${(mv.cards ?? []).map((c) => c.id).join(',')}`;
-          if (seenLabels.has(sig)) return;
-          seenLabels.add(sig);
+          const sig = getMoveKey(mv);
+          if (seenKeys.has(sig)) return;
+          seenKeys.add(sig);
           ranked.push(mv);
         };
 
         // 1. Primary optimal N-step move first
         pushUnique(res.move);
 
-        // 2. Next best moves from solver's topCandidates
+        // 2. Next best moves from solver's topCandidates (matched by canonical moveKey — ZERO label collisions!)
         for (const cand of res.stats.topCandidates) {
-          const match = legalMoves.find((m) => m.label === cand.label);
+          const match =
+            (cand.moveKey ? legalMoves.find((m) => getMoveKey(m) === cand.moveKey) : undefined) ??
+            legalMoves.find((m) => m.label === cand.label);
           pushUnique(match);
         }
 
-        // 3. Fallback playable moves sorted by heuristic (up to 6 total alternatives)
+        // 3. Fallback playable/actionable moves sorted by heuristic (up to 6 total alternatives)
         const extras = legalMoves
-          .filter((m) => m.type === 'play')
+          .filter((m) => m.type !== 'pass')
           .sort((a, b) => plugin.scoreMoveForOrdering(state, b) - plugin.scoreMoveForOrdering(state, a));
         for (const mv of extras) {
           if (ranked.length >= 6) break;
@@ -1269,31 +1274,32 @@ export const GameTable: React.FC<GameTableProps> = ({
     setState((prev) => (prev.gameId === 'bashifen' ? applyBashifenDeclaration(prev, decl) : prev));
   };
 
-  // Special Phase Action Bar (Bashifen Burying / Guandan Tribute)
+  // Special Phase Action Bar (Bashifen Burying / Guandan Tribute — with full N-step AI Hint support!)
   const specialActionBar = useMemo(() => {
     if (state.gameId === 'bashifen' && state.phase === 'burying' && state.bankerSeat === 0) {
       return (
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap justify-center">
           <button
             type="button"
-            onClick={() => {
-              const moves = BashifenPlugin.generateLegalMoves(state, 0);
-              if (moves[0]?.cards) {
-                setSelectedIds(new Set(moves[0].cards.map((c) => c.id)));
-                soundEngine.playSelect(true);
-              }
-            }}
-            className="px-4 py-2 rounded-xl bg-indigo-900/80 hover:bg-indigo-800 border border-indigo-300/40 text-indigo-100 text-xs font-bold cursor-pointer"
+            disabled={hintLoading}
+            onClick={handleHint}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 md:py-2 rounded-xl bg-indigo-900/80 hover:bg-indigo-800 border border-indigo-300/40 text-indigo-100 text-xs font-bold cursor-pointer disabled:opacity-75 whitespace-nowrap"
           >
-            智能选底 (8张)
+            {hintLoading ? <Loader2 className="w-3.5 h-3.5 text-amber-300 animate-spin" /> : <Lightbulb className="w-3.5 h-3.5 text-amber-300" />}
+            {hintLoading ? '推演选底中…' : `AI 推荐扣底 (N=${hintConfig.depthN})`}
           </button>
+          {hintSuggestion && (
+            <div className="px-2.5 py-1 rounded-full bg-indigo-950/85 border border-indigo-300/40 text-amber-200 text-[11px] font-bold whitespace-nowrap">
+              {hintSuggestion}
+            </div>
+          )}
           <button
             type="button"
             disabled={selectedCards.length !== 8}
             onClick={() =>
               commitMove({ type: 'bury', seat: 0, cards: selectedCards, label: '扣底 8 张' })
             }
-            className={`px-6 py-2 rounded-xl text-xs font-black transition ${
+            className={`px-5 py-1.5 md:py-2 rounded-xl text-xs font-black transition whitespace-nowrap ${
               selectedCards.length === 8
                 ? 'bg-gradient-to-r from-amber-400 to-rose-400 text-slate-950 shadow-lg cursor-pointer'
                 : 'bg-slate-800/50 text-slate-500 border border-white/10 cursor-not-allowed'
@@ -1309,30 +1315,46 @@ export const GameTable: React.FC<GameTableProps> = ({
       const task = state.tributeTasks[0];
       if (!task) return null;
       return (
-        <button
-          type="button"
-          disabled={!humanValidation.canPlay}
-          onClick={() =>
-            commitMove({
-              type: task.stage === 'tribute' ? 'tribute' : 'return_tribute',
-              seat: 0,
-              cards: selectedCards,
-              label: task.stage === 'tribute' ? '进贡' : '还贡',
-            })
-          }
-          className={`px-6 py-2 rounded-xl text-xs font-black transition ${
-            humanValidation.canPlay
-              ? 'bg-gradient-to-r from-amber-400 to-rose-400 text-slate-950 shadow-lg cursor-pointer'
-              : 'bg-slate-800/50 text-slate-500 border border-white/10 cursor-not-allowed'
-          }`}
-        >
-          {task.stage === 'tribute' ? '确认进贡' : '确认还贡'}
-        </button>
+        <div className="flex items-center gap-2 flex-wrap justify-center">
+          <button
+            type="button"
+            disabled={hintLoading}
+            onClick={handleHint}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 md:py-2 rounded-xl bg-indigo-900/80 hover:bg-indigo-800 border border-indigo-300/40 text-indigo-100 text-xs font-bold cursor-pointer disabled:opacity-75 whitespace-nowrap"
+          >
+            {hintLoading ? <Loader2 className="w-3.5 h-3.5 text-amber-300 animate-spin" /> : <Lightbulb className="w-3.5 h-3.5 text-amber-300" />}
+            {hintLoading ? '推演中…' : `AI 提示${task.stage === 'tribute' ? '进贡' : '还贡'} (N=${hintConfig.depthN})`}
+          </button>
+          {hintSuggestion && (
+            <div className="px-2.5 py-1 rounded-full bg-indigo-950/85 border border-indigo-300/40 text-amber-200 text-[11px] font-bold whitespace-nowrap">
+              {hintSuggestion}
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={!humanValidation.canPlay}
+            onClick={() =>
+              commitMove({
+                type: task.stage === 'tribute' ? 'tribute' : 'return_tribute',
+                seat: 0,
+                cards: selectedCards,
+                label: task.stage === 'tribute' ? '进贡' : '还贡',
+              })
+            }
+            className={`px-5 py-1.5 md:py-2 rounded-xl text-xs font-black transition whitespace-nowrap ${
+              humanValidation.canPlay
+                ? 'bg-gradient-to-r from-amber-400 to-rose-400 text-slate-950 shadow-lg cursor-pointer'
+                : 'bg-slate-800/50 text-slate-500 border border-white/10 cursor-not-allowed'
+            }`}
+          >
+            {task.stage === 'tribute' ? '确认进贡' : '确认还贡'}
+          </button>
+        </div>
       );
     }
 
     return null;
-  }, [state, currentSeat, selectedCards, humanValidation.canPlay, commitMove]);
+  }, [state, currentSeat, selectedCards, humanValidation.canPlay, commitMove, hintLoading, handleHint, hintConfig.depthN, hintSuggestion]);
 
   // Helper: seat role tag for SeatPanel
   const getSeatRole = (seat: number): { tag?: string; tone?: 'gold' | 'teal' | 'rose' | 'violet' } => {

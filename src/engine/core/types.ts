@@ -95,7 +95,7 @@ export interface AISearchStats {
   score: number;
   elapsedMs: number;
   chosenLabel: string;
-  topCandidates: Array<{ label: string; score: number }>;
+  topCandidates: Array<{ label: string; score: number; moveKey?: string }>;
 }
 
 export interface HandStackGroup {

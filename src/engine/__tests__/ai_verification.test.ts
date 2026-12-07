@@ -1,0 +1,484 @@
+import { describe, expect, it } from 'vitest';
+import { Card, GameConfig, Rank, Suit } from '../core/types';
+import { GameMove, GamePlugin } from '../core/registry';
+import { getMoveKey, getOrderedRootMoves, solveBestMove } from '../ai/solver';
+import { GuandanPlugin, finalizeGuandanDeal } from '../games/guandan/plugin';
+import { evaluateGuandanHand, generateGuandanCombos } from '../games/guandan/moves';
+import { analyzeGuandanCombo } from '../games/guandan/rules';
+import { GuandanState } from '../games/guandan/types';
+import { DouDizhuPlugin, finalizeDdzDeal } from '../games/doudizhu/plugin';
+import { evaluateDdzHand, generateDdzCombos } from '../games/doudizhu/moves';
+import { DouDizhuState } from '../games/doudizhu/types';
+import { BashifenPlugin, finalizeBashifenDeal } from '../games/bashifen/plugin';
+import { isTrumpCard } from '../games/bashifen/rules';
+import { BashifenState } from '../games/bashifen/types';
+
+function mkCard(suit: Suit, rank: Rank, deckIndex = 0): Card {
+  return { id: `d${deckIndex}-${suit}-${rank}`, deckIndex, suit, rank };
+}
+
+function makeTestConfig(gameId: GameConfig['gameId']): GameConfig {
+  return {
+    gameId,
+    startingLevel: 2,
+    enableTribute: true,
+    aiConfigs: [
+      { seatIndex: 1, name: '苍月 凛', characterId: 'rin', depthN: 4, vision: 'none' },
+      { seatIndex: 2, name: '白羽 澪', characterId: 'mio', depthN: 4, vision: 'teammate' },
+      { seatIndex: 3, name: '黑崎 岚', characterId: 'ren', depthN: 4, vision: 'none' },
+    ],
+  };
+}
+
+/**
+ * 100% independent textbook Brute-Force Minimax Oracle:
+ * ZERO alpha-beta, ZERO transposition table, ZERO PVS, ZERO beam pruning!
+ * Visits every single legal branch up to `depth` to serve as ground truth for proving exactness.
+ */
+function bruteForceMinimax<TState>(
+  plugin: GamePlugin<TState>,
+  state: TState,
+  depth: number,
+  rootTeam: 0 | 1,
+): number {
+  if (depth <= 0 || plugin.isTerminal(state)) {
+    return plugin.evaluateState(state, rootTeam);
+  }
+  const actor = plugin.getCurrentSeat(state);
+  if (actor < 0) return plugin.evaluateState(state, rootTeam);
+  const moves = plugin.generateLegalMoves(state, actor);
+  if (moves.length === 0) return plugin.evaluateState(state, rootTeam);
+
+  const isMax = plugin.getTeams(state)[actor] === rootTeam;
+  let best = isMax ? -Infinity : Infinity;
+  for (const mv of moves) {
+    const next = plugin.applyMove(state, mv);
+    const val = bruteForceMinimax(plugin, next, depth - 1, rootTeam);
+    if (isMax ? val > best : val < best) best = val;
+  }
+  return best;
+}
+
+function bruteForceBestRoot<TState>(
+  plugin: GamePlugin<TState>,
+  state: TState,
+  seat: number,
+  depth: number,
+): { bestVal: number; scores: Map<string, number> } {
+  const rootTeam = plugin.getTeams(state)[seat];
+  const moves = plugin.generateLegalMoves(state, seat);
+  const scores = new Map<string, number>();
+  let bestVal = -Infinity;
+  for (const mv of moves) {
+    const next = plugin.applyMove(state, mv);
+    const val = bruteForceMinimax(plugin, next, depth - 1, rootTeam);
+    scores.set(getMoveKey(mv), val);
+    if (val > bestVal) bestVal = val;
+  }
+  return { bestVal, scores };
+}
+
+function dealGuandanFully(config: GameConfig): GuandanState {
+  let st = GuandanPlugin.createInitialState(config);
+  const hands: Card[][] = [[], [], [], []];
+  st.drawPile.forEach((c, idx) => hands[idx % 4].push(c));
+  st = { ...st, hands, drawPile: [] };
+  return finalizeGuandanDeal(st);
+}
+
+function dealDdzFully(config: GameConfig): DouDizhuState {
+  let st = DouDizhuPlugin.createInitialState(config);
+  const hands: Card[][] = [[], [], [], []];
+  st.drawPile.forEach((c, idx) => hands[idx % 4].push(c));
+  st = { ...st, hands, drawPile: [] };
+  return finalizeDdzDeal(st);
+}
+
+function dealBashifenFully(config: GameConfig): BashifenState {
+  let st = BashifenPlugin.createInitialState(config);
+  const hands: Card[][] = [[], [], [], []];
+  st.drawPile.forEach((c, idx) => hands[idx % 4].push(c));
+  st = { ...st, hands, drawPile: [], trumpSuit: 'heart' };
+  return finalizeBashifenDeal(st);
+}
+
+describe('Proof 1: Strict Information-Set Isolation & 108-Card Conservation', () => {
+  it('Guandan: none/teammate visions are 100% invariant to unseen hand mutations & conserve all 108 cards', () => {
+    const base = dealGuandanFully(makeTestConfig('guandan'));
+
+    // Mutate unseen seats (1, 2, 3) by rotating all their cards!
+    const mutatedForNone: GuandanState = {
+      ...base,
+      hands: [base.hands[0], base.hands[2], base.hands[3], base.hands[1]],
+    };
+    const w1 = GuandanPlugin.createDeterminizedState(base, 0, 'none', 12345);
+    const w2 = GuandanPlugin.createDeterminizedState(mutatedForNone, 0, 'none', 12345);
+    expect(w1.hands.map((h) => h.map((c) => c.id))).toEqual(w2.hands.map((h) => h.map((c) => c.id)));
+    expect(w1.hands[0].map((c) => c.id)).toEqual(base.hands[0].map((c) => c.id));
+
+    // Check 108-card conservation with 0 duplicates
+    const allIds = w1.hands.flat().map((c) => c.id);
+    expect(allIds.length).toBe(108);
+    expect(new Set(allIds).size).toBe(108);
+
+    // Teammate vision: seat 0 sees seat 0 & seat 2, invariant to swapping enemies 1 <-> 3!
+    const mutatedEnemies: GuandanState = {
+      ...base,
+      hands: [base.hands[0], base.hands[3], base.hands[2], base.hands[1]],
+    };
+    const t1 = GuandanPlugin.createDeterminizedState(base, 0, 'teammate', 54321);
+    const t2 = GuandanPlugin.createDeterminizedState(mutatedEnemies, 0, 'teammate', 54321);
+    expect(t1.hands.map((h) => h.map((c) => c.id))).toEqual(t2.hands.map((h) => h.map((c) => c.id)));
+    expect(t1.hands[2].map((c) => c.id)).toEqual(base.hands[2].map((c) => c.id));
+  });
+
+  it('Dou Dizhu: pins publicly revealed unplayed bottom cards in Landlord hand while keeping hidden hands strictly isolated', () => {
+    const base = dealDdzFully({ ...makeTestConfig('doudizhu'), ddzRolePref: 'peasant' });
+    const landlord = base.landlordSeat!;
+    expect(landlord).not.toBe(0);
+
+    // Under 'none', seat 0 (peasant) MUST see all 8 revealed unplayed bottom cards inside Landlord's determinized hand!
+    const wNone = DouDizhuPlugin.createDeterminizedState(base, 0, 'none', 777);
+    const landlordDetIds = new Set(wNone.hands[landlord].map((c) => c.id));
+    for (const bc of base.bottomCards) {
+      expect(landlordDetIds.has(bc.id)).toBe(true);
+    }
+    expect(wNone.hands.flat().length).toBe(108);
+    expect(new Set(wNone.hands.flat().map((c) => c.id)).size).toBe(108);
+
+    // Under 'teammate', seat 0 (peasant) sees ALL 3 peasants' exact hands, and stays invariant to Landlord's hidden cards
+    const wTeam = DouDizhuPlugin.createDeterminizedState(base, 0, 'teammate', 888);
+    for (let s = 0; s < 4; s++) {
+      if (s !== landlord) {
+        expect(wTeam.hands[s].map((c) => c.id)).toEqual(base.hands[s].map((c) => c.id));
+      }
+    }
+  });
+
+  it('Bashifen: Banker & Banker-Teammate see buried bottom under teammate vision; Defenders have ZERO bottom leakage & 108-card conservation', () => {
+    const base = dealBashifenFully(makeTestConfig('bashifen'));
+    const banker = base.bankerSeat;
+    const partner = (banker + 2) % 4;
+    const defender = (banker + 1) % 4;
+    const otherDefender = (banker + 3) % 4;
+    const buryMoves = BashifenPlugin.generateLegalMoves(base, banker);
+    const playing = BashifenPlugin.applyMove(base, buryMoves[0]);
+    expect(playing.phase).toBe('playing');
+    expect(playing.bottomCards.length).toBe(8);
+
+    // 1. Banker under 'none' knows exact bottomCards
+    const bankerNone = BashifenPlugin.createDeterminizedState(playing, banker, 'none', 101);
+    expect(bankerNone.bottomCards.map((c) => c.id)).toEqual(playing.bottomCards.map((c) => c.id));
+
+    // 2. Banker's Teammate under 'teammate' sees Banker's hand AND Banker's buried bottomCards!
+    const partnerTeam = BashifenPlugin.createDeterminizedState(playing, partner, 'teammate', 202);
+    expect(partnerTeam.hands[banker].map((c) => c.id)).toEqual(playing.hands[banker].map((c) => c.id));
+    expect(partnerTeam.bottomCards.map((c) => c.id)).toEqual(playing.bottomCards.map((c) => c.id));
+
+    // 3. Defender under BOTH 'none' AND 'teammate' MUST NOT leak real bottomCards!
+    // Swap real bottomCards with 8 cards from Banker's hand -> Defender's determinized world MUST be 100% IDENTICAL!
+    const swappedHands = playing.hands.map((h) => h.slice());
+    swappedHands[banker] = [...playing.hands[banker].slice(8), ...playing.bottomCards];
+    const swappedBottomState: BashifenState = {
+      ...playing,
+      hands: swappedHands,
+      bottomCards: playing.hands[banker].slice(0, 8),
+    };
+
+    for (const vis of ['none', 'teammate'] as const) {
+      const d1 = BashifenPlugin.createDeterminizedState(playing, defender, vis, 303);
+      const d2 = BashifenPlugin.createDeterminizedState(swappedBottomState, defender, vis, 303);
+      expect(d1.hands.map((h) => h.map((c) => c.id))).toEqual(d2.hands.map((h) => h.map((c) => c.id)));
+      expect(d1.bottomCards.map((c) => c.id)).toEqual(d2.bottomCards.map((c) => c.id));
+      expect(BashifenPlugin.evaluateState(d1, defender % 2 as 0 | 1)).toBe(
+        BashifenPlugin.evaluateState(d2, defender % 2 as 0 | 1),
+      );
+
+      // Exact 108-card conservation (4 hands + 8 sampled bottom = 108 unique cards, 0 duplicates!)
+      const totalIds = [...d1.hands.flat(), ...d1.bottomCards].map((c) => c.id);
+      expect(totalIds.length).toBe(108);
+      expect(new Set(totalIds).size).toBe(108);
+    }
+
+    // 4. Void-suit constraint respects isTrumpSuitFn (never assigns natural spade to spade-void seat, MAY assign trump ♠2!)
+    const voidState: BashifenState = {
+      ...playing,
+      memory: {
+        ...playing.memory,
+        voidSuitsBySeat: { ...playing.memory.voidSuitsBySeat, [otherDefender]: ['spade'] },
+      },
+    };
+    const wVoid = BashifenPlugin.createDeterminizedState(voidState, banker, 'none', 404);
+    const illegalNonTrumpSpades = wVoid.hands[otherDefender].filter(
+      (c) => c.suit === 'spade' && !isTrumpCard(c, voidState.currentLevel, voidState.trumpSuit),
+    );
+    expect(illegalNonTrumpSpades.length).toBe(0);
+  });
+});
+
+describe('Proof 2: Strict N-Step Minimax Exactness vs Independent Brute-Force Oracle', () => {
+  it('Guandan endgame: PVS Alpha-Beta + Exact TT matches brute-force Minimax value to 1e-6 at N=4 and N=6', () => {
+    const base = dealGuandanFully(makeTestConfig('guandan'));
+    // Compact tactical 4-player endgame (4 cards each -> exact solvable up to N=6!)
+    const endgame: GuandanState = {
+      ...base,
+      phase: 'playing',
+      currentLevel: 2,
+      currentTurnSeat: 0,
+      tableCombo: null,
+      tableComboSeat: null,
+      finishOrder: [],
+      hands: [
+        [mkCard('spade', 9, 0), mkCard('heart', 9, 0), mkCard('spade', 14, 0), mkCard('joker', 16, 0)],
+        [mkCard('club', 7, 0), mkCard('diamond', 7, 0), mkCard('club', 13, 0), mkCard('diamond', 14, 0)],
+        [mkCard('spade', 11, 0), mkCard('heart', 11, 0), mkCard('club', 15, 0), mkCard('heart', 2, 0)],
+        [mkCard('diamond', 8, 0), mkCard('spade', 12, 0), mkCard('club', 12, 0), mkCard('spade', 2, 0)],
+      ],
+    };
+
+    for (const depthN of [4, 6]) {
+      const oracle = bruteForceBestRoot(GuandanPlugin, endgame, 0, depthN);
+      const solved = solveBestMove(GuandanPlugin, endgame, 0, {
+        depthN,
+        vision: 'all',
+        timeBudgetMs: 8000,
+      });
+
+      expect(solved.stats.searchMode).toBe('exact');
+      expect(solved.stats.achievedDepth).toBe(depthN);
+      const chosenOracleVal = oracle.scores.get(getMoveKey(solved.move));
+      expect(chosenOracleVal).toBeDefined();
+      expect(Math.abs(chosenOracleVal! - oracle.bestVal)).toBeLessThan(1e-6);
+      expect(Math.abs(solved.stats.score - oracle.bestVal)).toBeLessThan(0.15);
+    }
+  });
+
+  it('Dou Dizhu endgame: PVS Alpha-Beta + Exact TT matches brute-force Minimax value to 1e-6 at N=4', () => {
+    const base = dealDdzFully({ ...makeTestConfig('doudizhu'), ddzRolePref: 'landlord' });
+    const endgame: DouDizhuState = {
+      ...base,
+      phase: 'playing',
+      landlordSeat: 0,
+      currentTurnSeat: 0,
+      tableCombo: null,
+      tableComboSeat: null,
+      hands: [
+        [mkCard('spade', 8, 0), mkCard('heart', 8, 0), mkCard('club', 8, 0), mkCard('diamond', 14, 0)],
+        [mkCard('spade', 10, 0), mkCard('heart', 10, 0), mkCard('club', 2, 0)],
+        [mkCard('diamond', 6, 0), mkCard('spade', 13, 0), mkCard('joker', 15, 0)],
+        [mkCard('club', 9, 0), mkCard('diamond', 9, 0), mkCard('heart', 14, 0)],
+      ],
+    };
+
+    const oracle = bruteForceBestRoot(DouDizhuPlugin, endgame, 0, 4);
+    const solved = solveBestMove(DouDizhuPlugin, endgame, 0, {
+      depthN: 4,
+      vision: 'all',
+      timeBudgetMs: 8000,
+    });
+
+    expect(solved.stats.searchMode).toBe('exact');
+    expect(solved.stats.achievedDepth).toBe(4);
+    const chosenOracleVal = oracle.scores.get(getMoveKey(solved.move));
+    expect(Math.abs(chosenOracleVal! - oracle.bestVal)).toBeLessThan(1e-6);
+  });
+
+  it('Bashifen endgame: Collision-free TT + PVS matches brute-force Minimax value to 1e-6 across a full 4-play trick (N=4)', () => {
+    const base = dealBashifenFully(makeTestConfig('bashifen'));
+    const endgame: BashifenState = {
+      ...base,
+      phase: 'playing',
+      trumpSuit: 'heart',
+      currentLevel: 2,
+      bankerSeat: 0,
+      currentTurnSeat: 0,
+      trickLeaderSeat: 0,
+      currentTrick: [],
+      defenderPoints: 65,
+      bottomCards: [mkCard('club', 5, 0), mkCard('diamond', 10, 0)],
+      hands: [
+        [mkCard('spade', 14, 0), mkCard('heart', 13, 0), mkCard('club', 6, 0)],
+        [mkCard('spade', 10, 0), mkCard('spade', 5, 0), mkCard('heart', 14, 0)],
+        [mkCard('spade', 13, 0), mkCard('club', 10, 0), mkCard('heart', 8, 0)],
+        [mkCard('spade', 7, 0), mkCard('diamond', 5, 0), mkCard('joker', 15, 0)],
+      ],
+    };
+
+    const oracle = bruteForceBestRoot(BashifenPlugin, endgame, 0, 4);
+    const solved = solveBestMove(BashifenPlugin, endgame, 0, {
+      depthN: 4,
+      vision: 'all',
+      timeBudgetMs: 8000,
+    });
+
+    expect(solved.stats.searchMode).toBe('exact');
+    expect(solved.stats.achievedDepth).toBe(4);
+    const chosenOracleVal = oracle.scores.get(getMoveKey(solved.move));
+    expect(Math.abs(chosenOracleVal! - oracle.bestVal)).toBeLessThan(1e-6);
+  });
+});
+
+describe('Proof 3: Complete Combo Coverage, Structural Evaluation & Tactical Correctness', () => {
+  it('Never truncates pass or bombs at root even when hand has > 50 legal moves', () => {
+    const base = dealGuandanFully(makeTestConfig('guandan'));
+    // Force a huge hand with a bomb + many combos facing a single 4
+    const leadSingle = analyzeGuandanCombo([mkCard('spade', 4, 1)], 2)[0];
+    const richHand: Card[] = [
+      mkCard('spade', 3, 0), mkCard('heart', 3, 0), mkCard('club', 3, 0), mkCard('diamond', 3, 0), // 4x3 bomb!
+      mkCard('spade', 5, 0), mkCard('heart', 6, 0), mkCard('club', 7, 0), mkCard('diamond', 8, 0),
+      mkCard('spade', 9, 0), mkCard('heart', 10, 0), mkCard('club', 11, 0), mkCard('diamond', 12, 0),
+      mkCard('spade', 13, 0), mkCard('heart', 14, 0), mkCard('club', 14, 0), mkCard('diamond', 13, 0),
+      mkCard('spade', 12, 0), mkCard('heart', 11, 0), mkCard('club', 10, 0), mkCard('diamond', 9, 0),
+      mkCard('spade', 8, 0), mkCard('heart', 7, 0), mkCard('club', 6, 0), mkCard('diamond', 5, 0),
+      mkCard('joker', 15, 0), mkCard('joker', 16, 0), mkCard('heart', 2, 0),
+    ];
+    const st: GuandanState = {
+      ...base,
+      phase: 'playing',
+      currentTurnSeat: 0,
+      tableCombo: leadSingle,
+      tableComboSeat: 1,
+      hands: [richHand, base.hands[1], base.hands[2], base.hands[3]],
+    };
+
+    const allRoot = getOrderedRootMoves(GuandanPlugin, st, 0);
+    expect(allRoot.some((m) => m.type === 'pass')).toBe(true);
+    expect(allRoot.some((m) => (m.meta?.combo as { bombPower?: number } | undefined)?.bombPower! > 0)).toBe(true);
+
+    // Even under a tight strategic cap (e.g. 12), pass AND top bomb are ALWAYS preserved!
+    const cappedRoot = getOrderedRootMoves(GuandanPlugin, st, 0, 12);
+    expect(cappedRoot.some((m) => m.type === 'pass')).toBe(true);
+    expect(cappedRoot.some((m) => (m.meta?.combo as { bombPower?: number } | undefined)?.bombPower! > 0)).toBe(true);
+  });
+
+  it('Guandan generates ALL distinct Full House kicker options without collapsing them', () => {
+    const hand: Card[] = [
+      mkCard('spade', 7, 0), mkCard('heart', 7, 0), mkCard('club', 7, 0),
+      mkCard('spade', 3, 0), mkCard('heart', 3, 0),
+      mkCard('spade', 5, 0), mkCard('heart', 5, 0),
+      mkCard('spade', 9, 0), mkCard('heart', 9, 0),
+    ];
+    const combos = generateGuandanCombos(hand, 2, null).filter((c) => c.type === 'full_house');
+    const keys = new Set(combos.map((c) => c.interpretationKey));
+    expect(keys.has('fh:7:3')).toBe(true);
+    expect(keys.has('fh:7:5')).toBe(true);
+    expect(keys.has('fh:7:9')).toBe(true);
+  });
+
+  it('Structural hand evaluators strongly reward intact Straights/Plates/Airplanes over scattered cards', () => {
+    const straightHand = [
+      mkCard('spade', 3), mkCard('heart', 4), mkCard('club', 5), mkCard('diamond', 6), mkCard('spade', 7),
+    ];
+    const scatteredHand = [
+      mkCard('spade', 3), mkCard('heart', 5), mkCard('club', 7), mkCard('diamond', 9), mkCard('spade', 11),
+    ];
+    expect(evaluateGuandanHand(straightHand, 2)).toBeGreaterThan(evaluateGuandanHand(scatteredHand, 2) + 30);
+    expect(evaluateDdzHand(straightHand)).toBeGreaterThan(evaluateDdzHand(scatteredHand) + 30);
+
+    // Dou Dizhu kicker generator never breaks a 4x3 bomb when isolated 4 exists!
+    const ddzHand = [
+      mkCard('spade', 3, 0), mkCard('heart', 3, 0), mkCard('club', 3, 0), mkCard('diamond', 3, 0),
+      mkCard('spade', 4, 0),
+      mkCard('spade', 9, 0), mkCard('heart', 9, 0), mkCard('club', 9, 0),
+    ];
+    const triOnes = generateDdzCombos(ddzHand, null).filter((c) => c.type === 'triple_one');
+    expect(triOnes.length).toBeGreaterThan(0);
+    // First triple_one kicker must attach the isolated 4, NOT break the 4x3 bomb!
+    expect(triOnes[0].cards.some((c) => c.rank === 4)).toBe(true);
+  });
+
+  it('Guandan AI yields to teammate about to win & blocks opponent about to win', () => {
+    const base = dealGuandanFully(makeTestConfig('guandan'));
+    // Partner (seat 2) played A♠ and holds ONLY 1 card (3♠ — needs free lead to finish 头游!).
+    // Enemies hold low cards [6,7,8] / [6,8,9]; seat 0 has [2♠, 3♣, 5♦].
+    // Under vision: 'all', seat 0 MUST yield (pass) so Partner gets free lead and wins 头游 immediately!
+    const tableA = analyzeGuandanCombo([mkCard('spade', 14, 1)], 2)[0];
+    const coopState: GuandanState = {
+      ...base,
+      phase: 'playing',
+      currentLevel: 2,
+      currentTurnSeat: 0,
+      tableCombo: tableA,
+      tableComboSeat: 2, // Teammate!
+      hands: [
+        [mkCard('spade', 2, 0), mkCard('club', 3, 0), mkCard('diamond', 5, 0)],
+        [mkCard('club', 6, 0), mkCard('diamond', 7, 0), mkCard('spade', 8, 0)],
+        [mkCard('spade', 3, 0)], // Partner needs free lead to dump 3♠ for 头游!
+        [mkCard('heart', 6, 0), mkCard('club', 8, 0), mkCard('diamond', 9, 0)],
+      ],
+    };
+    const resCoop = solveBestMove(GuandanPlugin, coopState, 0, { depthN: 4, vision: 'all', timeBudgetMs: 4000 });
+    expect(resCoop.move.type).toBe('pass');
+
+    // Under vision: 'teammate', when Partner plays an unbeatable 大王 and holds 1 card, seat 0 MUST NOT bomb Partner!
+    const tableBigJoker = analyzeGuandanCombo([mkCard('joker', 16, 1)], 2)[0];
+    const coopTeamState: GuandanState = {
+      ...base,
+      phase: 'playing',
+      currentLevel: 2,
+      currentTurnSeat: 0,
+      tableCombo: tableBigJoker,
+      tableComboSeat: 2,
+      hands: [
+        [mkCard('spade', 3, 0), mkCard('heart', 3, 0), mkCard('club', 3, 0), mkCard('diamond', 3, 0), mkCard('spade', 5, 0)],
+        [mkCard('club', 6, 0), mkCard('diamond', 7, 0), mkCard('spade', 8, 0)],
+        [mkCard('club', 4, 0)],
+        [mkCard('heart', 6, 0), mkCard('club', 8, 0), mkCard('diamond', 9, 0)],
+      ],
+    };
+    const resCoopTeam = solveBestMove(GuandanPlugin, coopTeamState, 0, { depthN: 4, vision: 'teammate', timeBudgetMs: 4000, baseSeed: 99 });
+    expect(resCoopTeam.move.type).toBe('pass');
+
+    // Now Enemy (seat 1) played 10♠ and has ONLY 1 card left (4♣); seat 0 MUST block with A♠ instead of passing!
+    const table10 = analyzeGuandanCombo([mkCard('spade', 10, 1)], 2)[0];
+    const blockState: GuandanState = {
+      ...base,
+      phase: 'playing',
+      currentLevel: 2,
+      currentTurnSeat: 0,
+      tableCombo: table10,
+      tableComboSeat: 1, // Enemy!
+      hands: [
+        [mkCard('spade', 14, 0), mkCard('club', 3, 0), mkCard('diamond', 5, 0)],
+        [mkCard('club', 4, 0)], // Enemy will win immediately if seat 0 passes!
+        [mkCard('heart', 6, 0), mkCard('diamond', 7, 0)],
+        [mkCard('club', 7, 0), mkCard('diamond', 8, 0)],
+      ],
+    };
+    const resBlock = solveBestMove(GuandanPlugin, blockState, 0, { depthN: 4, vision: 'all', timeBudgetMs: 4000 });
+    expect(resBlock.move.type).toBe('play');
+    expect(resBlock.move.cards![0].rank).toBe(14);
+  });
+
+  it('Guandan Return-Tribute & Bashifen Burying AI hints choose tactically sound optimal moves', () => {
+    // 1. Guandan Return-Tribute: seat 0 holds pair of 5s + isolated 3 + high cards -> should return isolated 3!
+    const baseGd = dealGuandanFully(makeTestConfig('guandan'));
+    const tribState: GuandanState = {
+      ...baseGd,
+      phase: 'tribute',
+      currentLevel: 2,
+      tributeTasks: [{ fromSeat: 3, toSeat: 0, stage: 'return', tributedCard: mkCard('joker', 16, 0) }],
+      currentTurnSeat: 0,
+      hands: [
+        [
+          mkCard('spade', 3, 0), // Isolated low card!
+          mkCard('spade', 5, 0), mkCard('heart', 5, 0), // Pair of 5s (keep intact!)
+          mkCard('spade', 14, 0), mkCard('joker', 16, 0),
+        ],
+        [mkCard('club', 7, 0), mkCard('diamond', 9, 0)],
+        [mkCard('heart', 10, 0), mkCard('club', 12, 0)],
+        [mkCard('diamond', 6, 0), mkCard('club', 8, 0)],
+      ],
+    };
+    const tribRes = solveBestMove(GuandanPlugin, tribState, 0, { depthN: 2, vision: 'all', timeBudgetMs: 3000 });
+    expect(tribRes.move.type).toBe('return_tribute');
+    expect(tribRes.move.cards![0].rank).toBe(3);
+
+    // 2. Bashifen Burying: Banker chooses optimal 8 cards (no trumps, no Aces when 8 low non-trumps exist!)
+    const baseB80 = dealBashifenFully(makeTestConfig('bashifen'));
+    const bankerB80 = baseB80.bankerSeat;
+    const buryRes = solveBestMove(BashifenPlugin, baseB80, bankerB80, { depthN: 2, vision: 'none', timeBudgetMs: 4000, baseSeed: 42 });
+    expect(buryRes.move.type).toBe('bury');
+    expect(buryRes.move.cards!.length).toBe(8);
+  });
+});

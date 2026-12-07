@@ -1,5 +1,6 @@
 import { AnyGameState, getGamePlugin } from '../engine';
 import {
+  getMoveKey,
   getOrderedRootMoves,
   ShardWorkResult,
   ShardWorkSpec,
@@ -100,7 +101,7 @@ class ParallelAIClient {
           score: 0,
           elapsedMs: 1,
           chosenLabel: orderedRoot[0].label,
-          topCandidates: [{ label: orderedRoot[0].label, score: 0 }],
+          topCandidates: [{ label: orderedRoot[0].label, score: 0, moveKey: getMoveKey(orderedRoot[0]) }],
         },
       };
     }
@@ -124,7 +125,7 @@ class ParallelAIClient {
     const totalBudgetMs =
       options.timeBudgetMs ?? (depthN >= 48 ? 9200 : depthN >= 16 ? 7800 : depthN >= 6 ? 5200 : 3200);
     const numDets =
-      vision === 'all' ? 1 : (options.determinizationCount ?? (depthN >= 24 ? 3 : 4));
+      vision === 'all' ? 1 : (options.determinizationCount ?? (depthN >= 24 ? 4 : 6));
 
     const workers = this.ensurePool(this.getTargetPoolSize());
     const numWorkers = workers.length;
@@ -203,6 +204,7 @@ class ParallelAIClient {
 
     const ranked = orderedRoot.map((move, idx) => ({
       move,
+      moveKey: getMoveKey(move),
       avgScore: counts[idx] > 0 ? sums[idx] / counts[idx] : -Infinity,
     }));
     ranked.sort((a, b) => b.avgScore - a.avgScore);
@@ -222,9 +224,10 @@ class ParallelAIClient {
         score: Math.round(chosen.avgScore * 10) / 10,
         elapsedMs: Math.max(1, Math.round(performance.now() - startTime)),
         chosenLabel: chosen.move.label,
-        topCandidates: ranked.slice(0, 4).map((r) => ({
+        topCandidates: ranked.slice(0, 6).map((r) => ({
           label: r.move.label,
           score: Math.round(r.avgScore * 10) / 10,
+          moveKey: r.moveKey,
         })),
       },
     };

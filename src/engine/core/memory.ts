@@ -77,26 +77,42 @@ export function getVisibleSeats(
   return visible;
 }
 
-/**
- * Determinizes (samples) hidden hands consistently with CardMemory:
- * - Visible seats keep their EXACT true hands.
- * - Hidden seats receive a random consistent assignment of the exact remaining unseen card pool
- *   matching each seat's exact remaining card count and respecting known void suits (e.g. Bashifen).
- *
- * Crucially, this function does NOT read hidden seats' true cards at all — we pass ONLY
- * `visibleHands: Record<number, Card[]>` so information isolation is enforced structurally!
- */
-export function determinizeHands(params: {
+export interface DeterminizeWorldParams {
   deckCount: 1 | 2;
   seatCount: number;
   visibleHands: Record<number, readonly Card[]>;
   remainingCountsBySeat: Record<number, number>;
   playedCardIds: readonly string[];
-  extraKnownHiddenCards?: readonly Card[]; // e.g., buried bottom cards if known to banker
+  /** Known cards that are NOT in any player's hand (e.g., Bashifen buried bottom cards when known to banker/teammate) */
+  extraKnownHiddenCards?: readonly Card[];
+  /** Number of unknown hidden cards outside player hands that must be sampled from the unseen pool (e.g., 8 buried cards in Bashifen for defenders) */
+  unknownBottomCount?: number;
+  /** Publicly known cards pinned inside a hidden seat's hand (e.g., still-unplayed revealed bottom cards in Dou Dizhu) */
+  pinnedHiddenCardsBySeat?: Record<number, readonly Card[]>;
   voidSuitsBySeat?: Record<number, Suit[]>;
   isTrumpSuitFn?: (card: Card) => boolean;
+  /** Optional soft card-counting inference: highest single strength a hidden seat passed on (against enemy) */
+  passedMaxSingleStrengthBySeat?: Record<number, number>;
+  cardSingleStrengthFn?: (card: Card) => number;
   seed?: number;
-}): Card[][] {
+}
+
+export interface DeterminizeWorldResult {
+  hands: Card[][];
+  sampledBottom: Card[];
+}
+
+/**
+ * Determinizes (samples) hidden hands (and hidden buried bottom cards when unknown) consistently with CardMemory:
+ * - Visible seats keep their EXACT true hands.
+ * - Hidden seats receive a random consistent assignment of the exact remaining unseen card pool
+ *   matching each seat's exact remaining card count, respecting effective-suit voids (distinguishing trump!)
+ *   and publicly pinned cards (e.g., revealed unplayed bottom cards).
+ * - When `unknownBottomCount > 0`, hidden bottom cards are sampled from the SAME pool so total conservation
+ *   (visible + sampled hidden + sampled bottom + played = exact full deck) holds with ZERO duplicate IDs
+ *   and ZERO leakage of real private hands or real buried bottom cards!
+ */
+export function determinizeWorld(params: DeterminizeWorldParams): DeterminizeWorldResult {
   const {
     deckCount,
     seatCount,
@@ -104,7 +120,12 @@ export function determinizeHands(params: {
     remainingCountsBySeat,
     playedCardIds,
     extraKnownHiddenCards = [],
+    unknownBottomCount = 0,
+    pinnedHiddenCardsBySeat = {},
     voidSuitsBySeat = {},
+    isTrumpSuitFn,
+    passedMaxSingleStrengthBySeat = {},
+    cardSingleStrengthFn,
     seed,
   } = params;
 
@@ -113,10 +134,28 @@ export function determinizeHands(params: {
     knownCards.push(...visibleHands[Number(seatStr)]);
   }
 
+  const hiddenSeats: number[] = [];
+  const result: Card[][] = Array.from({ length: seatCount }, () => []);
+  const need: Record<number, number> = {};
+
+  for (let s = 0; s < seatCount; s++) {
+    if (visibleHands[s]) {
+      result[s] = visibleHands[s].slice();
+      need[s] = 0;
+    } else {
+      hiddenSeats.push(s);
+      const targetCount = remainingCountsBySeat[s] ?? 0;
+      const pinned = (pinnedHiddenCardsBySeat[s] ?? []).slice(0, targetCount);
+      result[s] = pinned.slice();
+      knownCards.push(...pinned);
+      need[s] = Math.max(0, targetCount - pinned.length);
+    }
+  }
+
   const pool = getRemainingPool(deckCount, knownCards, playedCardIds);
   const rng = createFastRng(seed);
 
-  // Shuffle unseen pool
+  // Fisher-Yates shuffle of unseen pool
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     const tmp = pool[i];
@@ -124,34 +163,63 @@ export function determinizeHands(params: {
     pool[j] = tmp;
   }
 
-  const hiddenSeats: number[] = [];
-  const result: Card[][] = Array.from({ length: seatCount }, () => []);
-  for (let s = 0; s < seatCount; s++) {
-    if (visibleHands[s]) {
-      result[s] = visibleHands[s].slice();
-    } else {
-      hiddenSeats.push(s);
-    }
+  // Reserve `unknownBottomCount` cards from the shuffled unseen pool first (if hidden buried bottom exists)
+  const sampledBottom: Card[] = [];
+  const seatPool: Card[] = [];
+  if (unknownBottomCount > 0) {
+    // Only take what leaves exact sum of hidden seat needs!
+    const totalSeatNeed = hiddenSeats.reduce((acc, s) => acc + need[s], 0);
+    const takeBottom = Math.min(unknownBottomCount, Math.max(0, pool.length - totalSeatNeed));
+    for (let i = 0; i < takeBottom; i++) sampledBottom.push(pool[i]);
+    for (let i = takeBottom; i < pool.length; i++) seatPool.push(pool[i]);
+  } else {
+    seatPool.push(...pool);
   }
 
-  // Assign cards to hidden seats, preferring to respect void suits when possible
-  const unassigned: Card[] = [];
-  const need: Record<number, number> = {};
-  for (const s of hiddenSeats) {
-    need[s] = remainingCountsBySeat[s] ?? 0;
-  }
+  const isSuitDisallowed = (seat: number, card: Card): boolean => {
+    const voids = voidSuitsBySeat[seat];
+    if (!voids || voids.length === 0) return false;
+    // If card is trump (e.g., level card of a void natural suit in Bashifen), it is NOT of that natural suit!
+    if (isTrumpSuitFn && isTrumpSuitFn(card)) return false;
+    return voids.includes(card.suit);
+  };
 
-  // Sort hidden seats by most void constraints first for greedy satisfaction
-  const orderedHidden = hiddenSeats.slice().sort(
-    (a, b) => (voidSuitsBySeat[b]?.length ?? 0) - (voidSuitsBySeat[a]?.length ?? 0),
-  );
+  const isSoftDisfavored = (seat: number, card: Card): boolean => {
+    const maxPassed = passedMaxSingleStrengthBySeat[seat];
+    if (maxPassed === undefined || !cardSingleStrengthFn) return false;
+    return cardSingleStrengthFn(card) > maxPassed;
+  };
 
-  for (const card of pool) {
+  // Order hidden seats by most constraints first (void suits + pass signals) for clean satisfaction
+  const orderedHidden = hiddenSeats.slice().sort((a, b) => {
+    const cA = (voidSuitsBySeat[a]?.length ?? 0) * 3 + (passedMaxSingleStrengthBySeat[a] !== undefined ? 1 : 0);
+    const cB = (voidSuitsBySeat[b]?.length ?? 0) * 3 + (passedMaxSingleStrengthBySeat[b] !== undefined ? 1 : 0);
+    return cB - cA;
+  });
+
+  // Pass 1: assign cards respecting BOTH hard void constraints AND soft pass signals
+  const deferredSoft: Card[] = [];
+  for (const card of seatPool) {
     let placed = false;
     for (const s of orderedHidden) {
       if (need[s] <= 0) continue;
-      const voids = voidSuitsBySeat[s];
-      if (!voids || !voids.includes(card.suit)) {
+      if (!isSuitDisallowed(s, card) && !isSoftDisfavored(s, card)) {
+        result[s].push(card);
+        need[s]--;
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) deferredSoft.push(card);
+  }
+
+  // Pass 2: assign remaining cards respecting hard void constraints (relaxing soft pass signal)
+  const unassigned: Card[] = [];
+  for (const card of deferredSoft) {
+    let placed = false;
+    for (const s of orderedHidden) {
+      if (need[s] <= 0) continue;
+      if (!isSuitDisallowed(s, card)) {
         result[s].push(card);
         need[s]--;
         placed = true;
@@ -161,7 +229,7 @@ export function determinizeHands(params: {
     if (!placed) unassigned.push(card);
   }
 
-  // Fallback fill if constraints were tight (e.g. trump vs natural suit overlap)
+  // Pass 3: swap-repair or fallback fill if hard constraints were over-constrained
   let uIdx = 0;
   for (const s of hiddenSeats) {
     while (need[s] > 0 && uIdx < unassigned.length) {
@@ -170,5 +238,12 @@ export function determinizeHands(params: {
     }
   }
 
-  return result;
+  return { hands: result, sampledBottom };
+}
+
+/**
+ * Backwards-compatible wrapper returning sampled hands only.
+ */
+export function determinizeHands(params: DeterminizeWorldParams): Card[][] {
+  return determinizeWorld(params).hands;
 }

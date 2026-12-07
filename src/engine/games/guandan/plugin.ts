@@ -1,5 +1,5 @@
 import { createDeck, cryptoRandomInt, cryptoShuffle } from '../../core/random';
-import { createEmptyCardMemory, determinizeHands, getVisibleSeats } from '../../core/memory';
+import { createEmptyCardMemory, determinizeWorld, getVisibleSeats } from '../../core/memory';
 import { Card, GameConfig, PlayerMeta, RANK_LABELS, Rank, SUIT_SYMBOLS, VisionMode } from '../../core/types';
 import { GameMove, GamePlugin } from '../../core/registry';
 import {
@@ -542,8 +542,13 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
       if (state.tableCombo === null) return state; // Cannot pass on free lead
       lastPlayBySeat[move.seat] = { type: 'pass', label: '不出' };
 
-      // Record public card-counting inference when passing on single/pair
-      if (state.tableCombo.type === 'single') {
+      // Record public card-counting inference ONLY when passing on an ENEMY single
+      // (passing on a teammate's single is cooperative yielding, NOT lack of higher cards!)
+      if (
+        state.tableCombo.type === 'single' &&
+        state.tableComboSeat !== null &&
+        state.tableComboSeat % 2 !== move.seat % 2
+      ) {
         passedOnRanksBySeat[move.seat].push(state.tableCombo.mainValue);
       }
 
@@ -620,25 +625,38 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
       return sign * (1000 + state.roundResult.levelGain * 250);
     }
 
-    let team0Score = 0;
-    let team1Score = 0;
-
-    for (let s = 0; s < 4; s++) {
-      const val = evaluateGuandanHand(state.hands[s], state.currentLevel);
-      // Huge bonus for finishing 1st (头游)
+    const seatVals = [0, 1, 2, 3].map((s) => {
+      const hand = state.hands[s];
+      const base = evaluateGuandanHand(hand, state.currentLevel);
       const finishIdx = state.finishOrder.indexOf(s);
-      const finishBonus = finishIdx === 0 ? 180 : finishIdx === 1 ? 80 : 0;
-      if (s % 2 === 0) team0Score += val + finishBonus;
-      else team1Score += val + finishBonus;
-    }
+      const finishBonus = finishIdx === 0 ? 220 : finishIdx === 1 ? 95 : 0;
+      // Endgame sprint bonus: getting down to 1..4 cards threatens imminent 头游/二游!
+      const sprintBonus =
+        hand.length > 0 && hand.length <= 4 ? (5 - hand.length) * 9 : 0;
+      return base + finishBonus + sprintBonus;
+    });
 
-    // Small tempo bonus for currently holding free lead / active initiative
+    // Team evaluation weights the leading racer (closer to finishing) slightly higher
+    // to encourage teammate feeding/yielding for 头游 while still valuing partner support!
+    const t0Lead = Math.max(seatVals[0], seatVals[2]);
+    const t0Sup = Math.min(seatVals[0], seatVals[2]);
+    const t1Lead = Math.max(seatVals[1], seatVals[3]);
+    const t1Sup = Math.min(seatVals[1], seatVals[3]);
+
+    let team0Score = t0Lead * 1.15 + t0Sup * 0.85;
+    let team1Score = t1Lead * 1.15 + t1Sup * 0.85;
+
+    // Tempo & initiative bonus (amplified when initiative holder is close to finishing!)
     if (state.tableCombo === null && state.currentTurnSeat >= 0) {
-      if (state.currentTurnSeat % 2 === 0) team0Score += 14;
-      else team1Score += 14;
+      const holderCards = state.hands[state.currentTurnSeat].length;
+      const tempo = holderCards <= 5 ? 24 : 16;
+      if (state.currentTurnSeat % 2 === 0) team0Score += tempo;
+      else team1Score += tempo;
     } else if (state.tableComboSeat !== null) {
-      if (state.tableComboSeat % 2 === 0) team0Score += 6;
-      else team1Score += 6;
+      const holderCards = state.hands[state.tableComboSeat].length;
+      const ctrl = holderCards <= 4 ? 14 : 7;
+      if (state.tableComboSeat % 2 === 0) team0Score += ctrl;
+      else team1Score += ctrl;
     }
 
     const diff = team0Score - team1Score;
@@ -662,46 +680,77 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
       visibleHands[s] = state.hands[s];
     }
 
-    const sampledHands = determinizeHands({
+    // Soft public card-counting inference from recorded enemy-single passes
+    const passedMaxSingleStrengthBySeat: Record<number, number> = {};
+    for (let s = 0; s < 4; s++) {
+      if (visibleSeats.has(s)) continue;
+      const arr = state.memory.passedOnRanksBySeat[s];
+      if (arr && arr.length > 0) {
+        // Use the lowest single strength they passed on against an enemy as soft upper bound
+        passedMaxSingleStrengthBySeat[s] = Math.min(...arr);
+      }
+    }
+
+    const world = determinizeWorld({
       deckCount: 2,
       seatCount: 4,
       visibleHands,
       remainingCountsBySeat: state.memory.remainingCountsBySeat,
       playedCardIds: state.memory.playedCardIds,
+      passedMaxSingleStrengthBySeat,
+      cardSingleStrengthFn: (c) => getGuandanRankStrength(c.rank, state.currentLevel),
       seed,
     });
 
     return {
       ...state,
-      hands: sampledHands,
+      hands: world.hands,
     };
   },
 
   hashState(state: GuandanState): string {
+    // Include suit initial + rank so Straight Flushes & 逢人配 wildcards are 100% collision-free!
     const hParts = state.hands.map((h) =>
       h
-        .map((c) => `${c.rank}${c.suit === 'heart' && c.rank === state.currentLevel ? 'w' : ''}`)
+        .map((c) => `${c.suit[0]}${c.rank}`)
         .sort()
         .join(','),
     );
     const tc = state.tableCombo
       ? `${state.tableCombo.type}:${state.tableCombo.mainValue}:${state.tableCombo.bombPower}:${state.tableComboSeat}`
       : 'free';
-    return `gd|${state.currentTurnSeat}|${tc}|${state.finishOrder.join(',')}|${hParts.join('|')}`;
+    const trib =
+      state.phase === 'tribute'
+        ? state.tributeTasks.map((t) => `${t.fromSeat}>${t.toSeat}:${t.stage}`).join(';')
+        : '';
+    return `gd|${state.phase}|${state.currentTurnSeat}|${tc}|${state.finishOrder.join(',')}|${trib}|${hParts.join('|')}`;
   },
 
   scoreMoveForOrdering(state: GuandanState, move: GameMove): number {
+    if (move.type === 'tribute' || move.type === 'return_tribute') {
+      const card = move.cards?.[0];
+      if (!card) return 50;
+      // For return_tribute: prefer returning low isolated single cards (not breaking pairs/triples)
+      const rankCount = state.hands[move.seat].filter((c) => c.rank === card.rank).length;
+      const str = getGuandanRankStrength(card.rank, state.currentLevel);
+      return 100 - str * 4 - (rankCount > 1 ? 25 : 0);
+    }
+
     if (move.type === 'pass') {
-      // Passing when teammate holds table control is often great!
-      if (
-        state.tableComboSeat !== null &&
-        state.tableComboSeat % 2 === move.seat % 2 &&
-        state.tableCombo &&
-        (state.tableCombo.bombPower > 0 || state.tableCombo.mainValue >= 12)
-      ) {
-        return 85;
+      if (state.tableComboSeat !== null && state.tableComboSeat % 2 === move.seat % 2 && state.tableCombo) {
+        const partnerCards = state.hands[state.tableComboSeat].length;
+        // Yielding to teammate when they played multi-card combo, high single, bomb, or are close to finishing!
+        if (
+          state.tableCombo.bombPower > 0 ||
+          state.tableCombo.cardCount >= 2 ||
+          state.tableCombo.mainValue >= 10 ||
+          partnerCards <= 5
+        ) {
+          return 92;
+        }
+        return 55;
       }
-      return 10;
+      return 28;
     }
 
     const combo = move.meta?.combo as GuandanCombo | undefined;
@@ -712,15 +761,25 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
       return 1000;
     }
 
-    // Prefer shedding multi-card non-bomb combos first, save bombs unless needed
+    // Check if an opponent is dangerously close to finishing (<= 3 cards)
+    const enemyUrgent = [0, 1, 2, 3].some(
+      (s) => s % 2 !== move.seat % 2 && state.hands[s].length > 0 && state.hands[s].length <= 3,
+    );
+
     if (combo.bombPower > 0) {
-      return 35 - combo.bombPower;
+      // Bombs are much higher priority when stopping an imminent enemy win!
+      return (enemyUrgent ? 78 : 42) - combo.bombPower * 0.8;
     }
-    // Free lead: prefer multi-card low-to-mid combos
+
+    // Free lead: prefer multi-card low-to-mid combos (shedding straights/plates/tubes/full-houses cleanly)
     if (state.tableCombo === null) {
-      return 60 + combo.cardCount * 8 - combo.mainValue * 1.5;
+      return 62 + combo.cardCount * 7 - combo.mainValue * 1.4;
     }
-    // Following: prefer smallest winning combo
-    return 70 - combo.mainValue * 2 + combo.cardCount * 3;
+
+    // Following: prefer smallest winning combo (or high blocking single if enemy urgent)
+    if (enemyUrgent && combo.type === 'single') {
+      return 74 + combo.mainValue * 1.2;
+    }
+    return 72 - combo.mainValue * 1.8 + combo.cardCount * 3;
   },
 };

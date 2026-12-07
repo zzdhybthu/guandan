@@ -44,9 +44,10 @@ export function generateGuandanCombos(
     for (const combo of parsed) {
       if (preferredKey && combo.interpretationKey !== preferredKey) continue;
       if (!canGuandanBeat(combo, target)) continue;
-      // Dedup by (type, mainValue, bombPower, wildUsedCount)
+      // Dedup by exact interpretationKey + wildUsedCount so distinct Full House kickers
+      // and distinct Straight Flush suits are NEVER collapsed!
       const wUsed = cards.filter((c) => isGuandanWildcard(c, level)).length;
-      const sig = `${combo.type}:${combo.mainValue}:${combo.bombPower}:${wUsed}`;
+      const sig = `${combo.interpretationKey}:${wUsed}`;
       if (!seen.has(sig)) {
         seen.add(sig);
         combos.push(combo);
@@ -120,8 +121,15 @@ export function generateGuandanCombos(
       }
     }
 
-    // Sort pairs lowest strength first so we don't explode combinations with every kicker pair
-    pairs.sort((a, b) => getGuandanRankStrength(a.r, level) - getGuandanRankStrength(b.r, level));
+    // Sort kicker pairs: pure natural non-bomb pairs first (cnt === 2), then non-bomb, then wild-formed, lowest strength first!
+    pairs.sort((a, b) => {
+      const aCnt = byRank.get(a.r)?.length ?? 0;
+      const bCnt = byRank.get(b.r)?.length ?? 0;
+      const aPen = (a.wUsed > 0 ? 40 : 0) + (aCnt >= 4 ? 30 : aCnt === 3 ? 10 : 0);
+      const bPen = (b.wUsed > 0 ? 40 : 0) + (bCnt >= 4 ? 30 : bCnt === 3 ? 10 : 0);
+      if (aPen !== bPen) return aPen - bPen;
+      return getGuandanRankStrength(a.r, level) - getGuandanRankStrength(b.r, level);
+    });
 
     for (const tr of triples) {
       let attached = 0;
@@ -134,9 +142,12 @@ export function generateGuandanCombos(
           ...tr.cards.filter((c) => !isGuandanWildcard(c, level)),
           ...pr.cards.filter((c) => !isGuandanWildcard(c, level)),
         ];
-        tryAdd([...normalCards, ...wildSlice], `fh:${tr.r}:${pr.r}`);
-        attached++;
-        if (attached >= 3) break; // Smallest 3 distinct kicker pairs cover optimal play cleanly
+        const totalCards = normalCards.length + wildSlice.length;
+        const finishesHand = totalCards === hand.length;
+        if (attached < 5 || finishesHand) {
+          tryAdd([...normalCards, ...wildSlice], `fh:${tr.r}:${pr.r}`);
+          attached++;
+        }
       }
     }
   }
@@ -242,17 +253,19 @@ export function generateGuandanCombos(
 }
 
 /**
- * Estimates minimum turns required to empty a Guandan hand + control power.
- * Fast O(n) greedy structural decomposition used in static evaluation of N-step search.
+ * Structurally-aware O(n) hand evaluator for Guandan:
+ * Explicitly decomposes Four Kings, Straight Flushes, Bombs (4..10), Tubes (钢板),
+ * Plates (木板), Straights (顺子), Triples/Full Houses, Pairs, and Singles so AI
+ * values intact multi-card structures and avoids needlessly tearing apart straights/plates/tubes!
  */
 export function evaluateGuandanHand(hand: readonly Card[], level: Rank): number {
-  if (hand.length === 0) return 180; // Finished!
+  if (hand.length === 0) return 210; // Finished!
 
   let wilds = 0;
   let sj = 0;
   let bj = 0;
   const counts = new Map<Rank, number>();
-  const suitRanks = new Map<Suit, Set<Rank>>();
+  const suitRankCounts = new Map<Suit, Map<Rank, number>>();
 
   for (const c of hand) {
     if (isGuandanWildcard(c, level)) {
@@ -263,77 +276,147 @@ export function evaluateGuandanHand(hand: readonly Card[], level: Rank): number 
       bj++;
     } else {
       counts.set(c.rank, (counts.get(c.rank) ?? 0) + 1);
-      const set = suitRanks.get(c.suit) ?? new Set<Rank>();
-      set.add(c.rank);
-      suitRanks.set(c.suit, set);
+      if (c.suit !== 'joker') {
+        let rm = suitRankCounts.get(c.suit);
+        if (!rm) {
+          rm = new Map<Rank, number>();
+          suitRankCounts.set(c.suit, rm);
+        }
+        rm.set(c.rank, (rm.get(c.rank) ?? 0) + 1);
+      }
     }
   }
 
   let controlBonus = 0;
   let turns = 0;
 
-  // Four Kings
+  // 1. Four Kings (天王炸)
   if (sj === 2 && bj === 2) {
-    controlBonus += 48;
+    controlBonus += 54;
     turns += 1;
     sj = 0;
     bj = 0;
   } else {
-    controlBonus += bj * 14 + sj * 9;
+    controlBonus += bj * 14.5 + sj * 9.5;
     if (bj > 0) turns += 1;
     if (sj > 0) turns += 1;
   }
 
-  // Wildcards are super valuable
-  controlBonus += wilds * 16;
+  // 2. Wildcards (逢人配) — huge control & flexibility
+  controlBonus += wilds * 18;
 
-  // Check Straight Flushes (quick bonus)
-  for (const [, rSet] of suitRanks.entries()) {
-    if (rSet.size < 5) continue;
+  // Working copy of remaining counts for greedy structural extraction
+  const rem = new Map<Rank, number>(counts);
+  const dec = (r: Rank, k: number) => {
+    const next = (rem.get(r) ?? 0) - k;
+    if (next <= 0) rem.delete(r);
+    else rem.set(r, next);
+  };
+
+  // 3. Extract Natural Straight Flushes (同花顺, bombPower 5.5)
+  for (const [, rm] of suitRankCounts.entries()) {
+    if (rm.size < 5) continue;
     for (const win of STRAIGHT_WINDOWS) {
-      if (win.ranks.every((r) => rSet.has(r))) {
-        controlBonus += 24;
-        break;
+      if (win.ranks.every((r) => (rm.get(r) ?? 0) >= 1 && (rem.get(r) ?? 0) >= 1)) {
+        // Don't dismantle a 6+ card bomb for a straight flush, otherwise extract!
+        const breaksHugeBomb = win.ranks.some((r) => (rem.get(r) ?? 0) >= 6);
+        if (!breaksHugeBomb) {
+          for (const r of win.ranks) {
+            rm.set(r, (rm.get(r) ?? 1) - 1);
+            dec(r, 1);
+          }
+          controlBonus += 30 + win.high * 0.4;
+          turns += 1;
+        }
       }
     }
   }
 
-  // Count natural bombs, triples, pairs, singles
-  let triples = 0;
-  let pairs = 0;
-  let singles = 0;
+  // 4. Extract Natural Bombs (4..8 of a kind)
   let levelCardCount = 0;
-
-  for (const [r, cnt] of counts.entries()) {
-    const str = getGuandanRankStrength(r, level);
+  for (const [r, cnt] of Array.from(rem.entries())) {
     if (r === level) levelCardCount = cnt;
     if (cnt >= 4) {
-      controlBonus += 18 + (cnt - 4) * 12 + str * 0.6;
+      const str = getGuandanRankStrength(r, level);
+      controlBonus += 20 + (cnt - 4) * 14 + str * 0.65;
       turns += 1;
-    } else if (cnt === 3) {
-      triples++;
-      if (str >= 12) controlBonus += 4;
-    } else if (cnt === 2) {
-      pairs++;
-      if (str >= 12) controlBonus += 3;
-    } else if (cnt === 1) {
-      singles++;
-      if (str >= 13) controlBonus += 5;
-      else if (str === 12) controlBonus += 2.5;
+      rem.delete(r);
+    }
+  }
+  controlBonus += levelCardCount * 4.5;
+
+  // 5. Extract Tubes (钢板 / 2 consecutive triples)
+  for (const win of TUBE_WINDOWS) {
+    if (win.ranks.every((r) => (rem.get(r) ?? 0) === 3)) {
+      for (const r of win.ranks) dec(r, 3);
+      turns += 1;
+      controlBonus += 4 + win.high * 0.35;
     }
   }
 
-  controlBonus += levelCardCount * 5;
+  // 6. Extract Plates (木板 / 3 consecutive pairs)
+  for (const win of PLATE_WINDOWS) {
+    if (win.ranks.every((r) => (rem.get(r) ?? 0) >= 2)) {
+      // Avoid breaking triples unless both ends are pairs
+      const tripleCount = win.ranks.filter((r) => (rem.get(r) ?? 0) === 3).length;
+      if (tripleCount <= 1) {
+        for (const r of win.ranks) dec(r, 2);
+        turns += 1;
+        controlBonus += 3 + win.high * 0.25;
+      }
+    }
+  }
+
+  // 7. Extract Straights (顺子 / 5 consecutive ranks)
+  let foundStraight = true;
+  while (foundStraight) {
+    foundStraight = false;
+    for (const win of STRAIGHT_WINDOWS) {
+      if (win.ranks.every((r) => (rem.get(r) ?? 0) >= 1)) {
+        // Extracting a straight is net beneficial whenever at least 3 of its 5 ranks are singles (or 2+ singles & 0 triples broken)
+        const singlesUsed = win.ranks.filter((r) => (rem.get(r) ?? 0) === 1).length;
+        const triplesHit = win.ranks.filter((r) => (rem.get(r) ?? 0) === 3).length;
+        if (singlesUsed >= 3 || (singlesUsed >= 2 && triplesHit === 0)) {
+          for (const r of win.ranks) dec(r, 1);
+          turns += 1;
+          controlBonus += 2 + win.high * 0.2;
+          foundStraight = true;
+          break;
+        }
+      }
+    }
+  }
+
+  // 8. Remaining Triples, Pairs, Singles
+  let triples = 0;
+  let pairs = 0;
+  let singles = 0;
+
+  for (const [r, cnt] of rem.entries()) {
+    const str = getGuandanRankStrength(r, level);
+    if (cnt === 3) {
+      triples++;
+      if (str >= 12) controlBonus += 4.5;
+    } else if (cnt === 2) {
+      pairs++;
+      if (str >= 12) controlBonus += 3.2;
+    } else if (cnt === 1) {
+      singles++;
+      if (str >= 13) controlBonus += 5.5;
+      else if (str === 12) controlBonus += 2.5;
+    }
+  }
 
   // Triples absorb pairs into Full Houses
   const fullHouses = Math.min(triples, pairs);
   turns += triples + (pairs - fullHouses) + singles;
 
-  // Wildcards reduce effective turns
-  turns = Math.max(1, turns - wilds * 0.7);
+  // Wildcards can upgrade a triple into a bomb or absorb a weak turn
+  const nearBombBonus = wilds > 0 && triples > 0 ? Math.min(wilds, triples) * 8 : 0;
+  turns = Math.max(1, turns - wilds * 0.85);
 
-  // Score favors fewer turns, fewer remaining cards, higher control
-  return 110 - turns * 11.5 - hand.length * 1.4 + controlBonus;
+  // Score favors fewer turns, fewer remaining cards, intact structures, and higher control
+  return 115 - turns * 12 - hand.length * 1.35 + controlBonus + nearBombBonus;
 }
 
 /**
