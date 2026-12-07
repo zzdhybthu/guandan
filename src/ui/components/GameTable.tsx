@@ -64,6 +64,7 @@ import {
   detectWinRateVoiceEvent,
   evalScoreToWinProb,
   QUICK_EMOTES,
+  resolveRankCalloutClip,
   voicePack,
 } from '../../audio/voicePack';
 import { CHARACTERS, formatDepthRounds, getDepthTitle, pickCharacterQuote, VISION_LABELS } from '../characters';
@@ -624,7 +625,16 @@ export const GameTable: React.FC<GameTableProps> = ({
           let isSF = false;
           let isFourKingsOrRocket = false;
           let comboVoice: Parameters<typeof voicePack.play>[0] | null = null;
+          let rankClip: string | null = null;
           const wasBeating = prev.gameId !== 'bashifen' && prev.tableCombo !== null;
+
+          const pickDominantRank = () => {
+            if (prev.gameId === 'guandan') {
+              const nonWild = cards.find((c) => !isGuandanWildcard(c, prev.currentLevel));
+              return (nonWild ?? cards[0])?.rank;
+            }
+            return cards[0]?.rank;
+          };
 
           if (prev.gameId === 'guandan') {
             const combo = (move.meta?.combo as GuandanCombo | undefined) ??
@@ -637,6 +647,10 @@ export const GameTable: React.FC<GameTableProps> = ({
               else if (combo.type === 'tube') comboVoice = 'double_straight';
               else if (combo.type === 'full_house') comboVoice = 'triple_pair';
               else if (combo.type === 'plate') comboVoice = 'airplane';
+              else if (combo.type === 'single' || combo.type === 'pair' || combo.type === 'triple') {
+                const r = pickDominantRank();
+                if (r) rankClip = resolveRankCalloutClip(combo.type, r);
+              }
             }
           } else if (prev.gameId === 'doudizhu') {
             const combo = analyzeDdzCombo(cards);
@@ -655,7 +669,16 @@ export const GameTable: React.FC<GameTableProps> = ({
                 comboVoice = 'airplane';
               } else if (combo.type === 'four_two_singles' || combo.type === 'four_two_pairs') {
                 comboVoice = 'four_two';
+              } else if (combo.type === 'single' || combo.type === 'pair' || combo.type === 'triple') {
+                const r = pickDominantRank();
+                if (r) rankClip = resolveRankCalloutClip(combo.type, r);
               }
+            }
+          } else if (prev.gameId === 'bashifen') {
+            if (cards.length === 1) {
+              rankClip = resolveRankCalloutClip('single', cards[0].rank);
+            } else if (cards.length === 2 && cards[0].rank === cards[1].rank) {
+              rankClip = resolveRankCalloutClip('pair', cards[0].rank);
             }
           }
 
@@ -692,8 +715,10 @@ export const GameTable: React.FC<GameTableProps> = ({
               voicePack.play('last_two');
             } else if (comboVoice) {
               voicePack.play(comboVoice);
-            } else if (wasBeating) {
+            } else if (wasBeating && (!rankClip || Math.random() < 0.45)) {
               voicePack.play('beat');
+            } else if (rankClip) {
+              voicePack.play('rank_callout', '', undefined, rankClip);
             }
             if (!actorMeta.isHuman && Math.random() < 0.55) {
               showQuote(move.seat, pickCharacterQuote(actorMeta.characterId, 'play'));
@@ -1920,7 +1945,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 <MessageCircle className="w-3.5 h-3.5" />
               </button>
               {emoteMenuOpen && (
-                <div className="absolute bottom-full left-0 mb-2 w-52 rounded-2xl salon-glass border-amber-300/50 p-1.5 shadow-2xl space-y-1 z-50">
+                <div className="absolute bottom-full left-0 mb-2 w-56 max-h-[min(320px,52dvh)] overflow-y-auto rounded-2xl salon-glass border-amber-300/50 p-1.5 shadow-2xl space-y-1 z-50">
                   {QUICK_EMOTES.map((em, idx) => (
                     <button
                       key={idx}
@@ -1934,7 +1959,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                             avatar: humanProfile.avatar,
                           });
                         } else if (em.kind === 'high_win') {
-                          triggerVfx('得得得得得得得！', 'gold', '你发起了欢乐语音');
+                          triggerVfx('得得得得得得得得得！', 'gold', '你发起了欢乐语音');
                         } else {
                           triggerVfx(em.label, 'violet', '玩家趣味语音');
                         }

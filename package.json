@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "art:cutout": "uv run --python 3.12 --with 'rembg[cpu]' --with pillow --with numpy --with scipy python3 scripts/build-element-pngs.py",
-    "art:voices": "uv run --python 3.12 --with edge-tts python3 scripts/build-voices.py",
+    "art:voices": "python3 scripts/build-voices.py",
     "deploy": "bash deploy/deploy.sh",
     "test:watch": "vitest"
   },

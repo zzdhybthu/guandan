@@ -1,157 +1,147 @@
 #!/usr/bin/env python3
-"""
-Generate a unified, studio-mastered 欢乐斗地主-style Mandarin voice pack
-(`public/assets/voices/*.mp3`) using Microsoft Edge Neural TTS + ffmpeg DSP mastering.
+"""Fetch and loudness-normalize the authentic classic Dou Dizhu / Guandan human voice pack.
 
-Run via:
-  npm run art:voices
+Uses iconic real-human recordings (distinct original timbres per line — classic Dou Dizhu male
+announcer, classic female chat voice, classic regional/comic male chat voices, authentic Guandan
+straight-flush male voice, and original Lu Benwei meme lines for Dedede / Cappuccino / 17-cards).
+
+No synthetic TTS is used; ffmpeg only trims dead leading/trailing silence and applies gentle
+loudnorm (-14 LUFS) so all 67 clips sit at a consistent, clean tabletop volume without altering
+any original vocal timbre or cadence.
+
+Usage:
+    npm run art:voices
+    # or: python3 scripts/build-voices.py
 """
-import asyncio
-import glob
-import os
+from __future__ import annotations
+
+import concurrent.futures
+import shutil
 import subprocess
+import sys
 import tempfile
-import edge_tts
+import urllib.parse
+import urllib.request
+from pathlib import Path
 
-ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-OUT_DIR = os.path.join(ROOT_DIR, "public", "assets", "voices")
-os.makedirs(OUT_DIR, exist_ok=True)
+ROOT = Path(__file__).resolve().parent.parent
+OUT_DIR = ROOT / "public" / "assets" / "voices"
 
-# Unified bright, playful, energetic game-announcer voice (matching classic 欢乐斗地主 vibe)
-VOICE_ID = "zh-CN-XiaoyiNeural"
+FTL_BASE = "https://raw.githubusercontent.com/palemoky/fight-the-landlord/main/internal/sound/gaming/voices/"
+GD_BASE = "https://raw.githubusercontent.com/niuma-wj/client-cocos/main/assets/GuanDan/Audio/ChuPai/Male/"
+LBW_BASE = "https://raw.githubusercontent.com/Surager/Rainbow-Fart-Wuwukai/master/"
 
-# Studio game-voice mastering chain:
-# - trim leading/trailing dead air
-# - remove muddy sub-110Hz rumble
-# - crisp 3.2kHz vocal presence boost
-# - punchy broadcast dynamics compression
-# - uniform -14 LUFS loudness normalization
-MASTER_AF = (
-    "silenceremove=start_periods=1:start_threshold=-42dB"
-    ":stop_periods=-1:stop_duration=0.10:stop_threshold=-42dB,"
-    "highpass=f=110,"
-    "equalizer=f=3200:t=q:w=1.2:g=3.5,"
-    "acompressor=threshold=-16dB:ratio=3.5:attack=5:release=60,"
-    "loudnorm=I=-14:TP=-1.5:LRA=7"
-)
+# (output_filename, source_url, trim_silence)
+VOICE_SOURCES: list[tuple[str, str, bool]] = [
+    # --- Classic Male Pass / Beat / Combo Callouts ---
+    ("pass_1.mp3", FTL_BASE + "male/pass/pass_buyao.mp3", True),
+    ("pass_2.mp3", FTL_BASE + "male/pass/pass_guo.mp3", True),
+    ("pass_3.mp3", FTL_BASE + "male/pass/pass.mp3", True),
+    ("beat_1.mp3", FTL_BASE + "male/beat/beat_bigger.mp3", True),
+    ("beat_2.mp3", FTL_BASE + "male/beat/beat_cover.mp3", True),
+    ("beat_3.mp3", FTL_BASE + "male/beat/beat.mp3", True),
+    ("straight.mp3", FTL_BASE + "male/type/type_straight.mp3", True),
+    ("double_straight.mp3", FTL_BASE + "male/type/type_pairstraight.mp3", True),
+    ("triple_one.mp3", FTL_BASE + "male/type/type_trio_single.mp3", True),
+    ("triple_pair.mp3", FTL_BASE + "male/type/type_trio_pair.mp3", True),
+    ("airplane.mp3", FTL_BASE + "male/type/type_plane.mp3", True),
+    ("four_two.mp3", FTL_BASE + "male/type/type_four_two.mp3", True),
+    ("bomb.mp3", FTL_BASE + "male/type/type_bomb.mp3", True),
+    ("rocket.mp3", FTL_BASE + "male/type/type_rocket.mp3", True),
+    ("straight_flush.mp3", GD_BASE + "tonghuashun.mp3", True),
+    ("last_one.mp3", FTL_BASE + "male/alert/last1.mp3", True),
+    ("last_two.mp3", FTL_BASE + "male/alert/last2.mp3", True),
 
-# (filename, rate, pitch, text)
-CLIPS = [
-    # ===== Action & Pass Callouts =====
-    ("pass_1.mp3", "+20%", "+6Hz", "不要！"),
-    ("pass_2.mp3", "+20%", "+6Hz", "要不起！"),
-    ("pass_3.mp3", "+22%", "+8Hz", "过！"),
-    ("beat_1.mp3", "+22%", "+10Hz", "管上！"),
-    ("beat_2.mp3", "+22%", "+10Hz", "压死！"),
-    ("beat_3.mp3", "+22%", "+10Hz", "大你！"),
-
-    # ===== Combo Callouts =====
-    ("straight.mp3", "+20%", "+10Hz", "顺子！"),
-    ("double_straight.mp3", "+20%", "+10Hz", "连对！"),
-    ("triple_one.mp3", "+20%", "+8Hz", "三带一！"),
-    ("triple_pair.mp3", "+20%", "+8Hz", "三带二！"),
-    ("airplane.mp3", "+22%", "+12Hz", "飞机！"),
-    ("four_two.mp3", "+20%", "+8Hz", "四带二！"),
-    ("bomb.mp3", "+22%", "+12Hz", "炸弹！"),
-    ("rocket.mp3", "+22%", "+14Hz", "王炸！"),
-    ("straight_flush.mp3", "+20%", "+12Hz", "同花顺！"),
-    ("last_one.mp3", "+18%", "+10Hz", "我就一张牌了！"),
-    ("last_two.mp3", "+18%", "+10Hz", "我就两张牌了！"),
-
-    # ===== Classic 欢乐斗地主 Quick Chat & Meme Lines =====
-    ("emote_cappuccino.mp3", "+14%", "+8Hz", "给阿姨倒一杯卡布奇诺！"),
-    ("emote_hurry.mp3", "+16%", "+6Hz", "快点儿吧，我等到花儿都谢了！"),
-    ("emote_praise.mp3", "+16%", "+8Hz", "你的牌打得也太好了！"),
-    ("emote_cooperate.mp3", "+14%", "+8Hz", "和你合作真是太愉快了！"),
-    ("emote_fight_dawn.mp3", "+16%", "+8Hz", "不要走，决战到天亮！"),
-    ("emote_mercy.mp3", "+14%", "+8Hz", "手下留情，别再压我啦！"),
+    # --- Classic Multi-Timbre Quick Chat & Iconic Meme Lines ---
+    ("emote_dedede.mp3", LBW_BASE + urllib.parse.quote("卢本伟语音包/得得得得得得得得得得得.mp3"), True),
+    ("emote_cappuccino.mp3", LBW_BASE + urllib.parse.quote("卢本伟语音包/给阿姨倒杯茶，给阿姨倒杯卡布奇诺.mp3"), True),
+    ("emote_17cards.mp3", LBW_BASE + urllib.parse.quote("卢本伟语音包/十七张牌你能秒我---.mp3"), True),
+    ("emote_hurry.mp3", FTL_BASE + "male/msgs/hurry_up.mp3", True),
+    ("emote_praise.mp3", FTL_BASE + "male/msgs/nice_play.mp3", True),
+    ("emote_cooperate.mp3", FTL_BASE + "female/msgs/good_game.mp3", True),
+    ("emote_fight_dawn.mp3", FTL_BASE + "male/msgs/dont_leave.mp3", True),
+    ("emote_stop_arguing.mp3", FTL_BASE + "male/msgs/stop_arguing.mp3", True),
+    ("emote_mm_or_gg.mp3", FTL_BASE + "male/msgs/mm_or_gg.mp3", True),
 ]
 
+# --- Classic Male Rank Callouts (Singles, Pairs, Triples) ---
+RANKS = ["3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A", "2"]
+for r in RANKS:
+    VOICE_SOURCES.append((f"single_{r}.mp3", FTL_BASE + f"male/single/single_{r}.mp3", True))
+    VOICE_SOURCES.append((f"pair_{r}.mp3", FTL_BASE + f"male/pair/pair_{r}.mp3", True))
+    VOICE_SOURCES.append((f"trio_{r}.mp3", FTL_BASE + f"male/trio/trio_{r}.mp3", True))
 
-async def synth_standard(tmp_dir: str, fname: str, rate: str, pitch: str, text: str) -> None:
-    raw = os.path.join(tmp_dir, f"raw_{fname}")
-    dst = os.path.join(OUT_DIR, fname)
-    await edge_tts.Communicate(text=text, voice=VOICE_ID, rate=rate, pitch=pitch).save(raw)
-    subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-i", raw, "-af", MASTER_AF, "-b:a", "128k", dst],
-        check=True,
-    )
-    print(f"  OK {fname:24s} ({os.path.getsize(dst):6d} B) <- {text}")
+VOICE_SOURCES.append(("single_joker_small.mp3", FTL_BASE + "male/single/single_joker_small.mp3", True))
+VOICE_SOURCES.append(("single_joker_big.mp3", FTL_BASE + "male/single/single_joker_big.mp3", True))
 
 
-async def synth_dedede(tmp_dir: str) -> None:
-    """
-    Build the iconic rhythmic bouncy '嘚嘚嘚嘚嘚嘚嘚！' taunt clip by slicing a crisp
-    single '嘚！' vocal hit and applying a cheeky rising melodic cadence with ffmpeg DSP.
-    """
-    raw = os.path.join(tmp_dir, "syll_dei_raw.mp3")
-    clean = os.path.join(tmp_dir, "syll_dei.wav")
-    await edge_tts.Communicate(text="嘚！", voice=VOICE_ID, rate="+18%", pitch="+10Hz").save(raw)
+def process_one(entry: tuple[str, str, bool], tmp_dir: Path) -> tuple[str, int]:
+    filename, url, trim_silence = entry
+    raw_path = tmp_dir / f"raw_{filename}"
+    out_path = OUT_DIR / filename
+
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        raw_path.write_bytes(resp.read())
+
+    # Preserve 100% original vocal timbre & speed; only clean leading silence and normalize loudness
+    af_parts = []
+    if trim_silence:
+        af_parts.append("silenceremove=start_periods=1:start_duration=0:start_threshold=-42dB")
+    af_parts.append("loudnorm=I=-14:TP=-1.2:LRA=9")
+    af = ",".join(af_parts)
+
     subprocess.run(
         [
-            "ffmpeg", "-y", "-loglevel", "error", "-i", raw,
-            "-af", "silenceremove=start_periods=1:start_threshold=-38dB,areverse,"
-                   "silenceremove=start_periods=1:start_threshold=-38dB,areverse,"
-                   "atrim=0:0.145,afade=t=out:st=0.115:d=0.03",
-            "-ar", "44100", clean,
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(raw_path),
+            "-af",
+            af,
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-b:a",
+            "64k",
+            str(out_path),
         ],
         check=True,
     )
+    return filename, out_path.stat().st_size
 
-    semitones = [0.0, 0.8, 0.0, 1.2, 0.5, 1.8, 1.0, 2.4, 3.2]
-    parts = []
-    for idx, st in enumerate(semitones):
-        ratio = 2.0 ** (st / 12.0)
-        p_wav = os.path.join(tmp_dir, f"dede_{idx}.wav")
-        dur = 0.122 if idx < 7 else (0.115 if idx == 7 else 0.165)
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-loglevel", "error", "-i", clean,
-                "-af", f"asetrate=44100*{ratio:.4f},aresample=44100,atempo={1.10 / ratio:.4f},atrim=0:{dur}",
-                p_wav,
-            ],
-            check=True,
-        )
-        parts.append(p_wav)
 
-    concat_list = os.path.join(tmp_dir, "dede_concat.txt")
-    with open(concat_list, "w") as f:
-        for p in parts:
-            f.write(f"file '{p}'\n")
+def main() -> int:
+    if not shutil.which("ffmpeg"):
+        print("ERROR: ffmpeg is required in PATH", file=sys.stderr)
+        return 1
 
-    dst = os.path.join(OUT_DIR, "emote_dedede.mp3")
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", concat_list,
-            "-af", "highpass=f=110,equalizer=f=3200:t=q:w=1.2:g=3.5,"
-                   "acompressor=threshold=-16dB:ratio=3.5:attack=5:release=60,"
-                   "loudnorm=I=-14:TP=-1.5:LRA=7",
-            "-b:a", "128k", dst,
-        ],
-        check=True,
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    # Remove any stale files from previous voice packs
+    expected = {name for name, _, _ in VOICE_SOURCES}
+    for existing in OUT_DIR.glob("*.mp3"):
+        if existing.name not in expected:
+            existing.unlink()
+
+    total_bytes = 0
+    with tempfile.TemporaryDirectory(prefix="fools-voices-") as td:
+        tmp_dir = Path(td)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            futs = [pool.submit(process_one, entry, tmp_dir) for entry in VOICE_SOURCES]
+            for fut in concurrent.futures.as_completed(futs):
+                name, sz = fut.result()
+                total_bytes += sz
+                print(f"  [ok] {name:<26} ({sz / 1024:.1f} KB)")
+
+    print(
+        f"\nBuilt {len(VOICE_SOURCES)} authentic classic voice clips -> {OUT_DIR} "
+        f"({total_bytes / 1024:.1f} KB total)"
     )
-    print(f"  OK {'emote_dedede.mp3':24s} ({os.path.getsize(dst):6d} B) <- [rhythmic bouncy dedede]")
-
-
-async def main() -> None:
-    # Remove any old voice files so directory stays clean
-    for old in glob.glob(os.path.join(OUT_DIR, "*.mp3")):
-        os.remove(old)
-
-    print(f"Building {len(CLIPS) + 1} unified 欢乐斗地主-style studio voice clips into {OUT_DIR}...")
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        sem = asyncio.Semaphore(4)
-
-        async def worker(clip):
-            async with sem:
-                await synth_standard(tmp_dir, *clip)
-
-        await asyncio.gather(*(worker(c) for c in CLIPS), synth_dedede(tmp_dir))
-
-    all_mp3 = sorted(glob.glob(os.path.join(OUT_DIR, "*.mp3")))
-    total_kb = sum(os.path.getsize(p) for p in all_mp3) / 1024.0
-    print(f"Done! {len(all_mp3)} clips ready ({total_kb:.1f} KB total).")
+    return 0
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    raise SystemExit(main())
