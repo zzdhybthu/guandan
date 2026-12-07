@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AISearchStats,
   Card,
@@ -10,7 +11,7 @@ import {
 } from '../../engine/core/types';
 import { countByRank, getRemainingPool } from '../../engine/core/memory';
 import { VISION_LABELS } from '../characters';
-import { useViewport } from '../useViewport';
+import { getStageRoot, useViewport } from '../useViewport';
 import { Brain, Calculator, Eye, History, X } from 'lucide-react';
 
 interface CardCounterModalProps {
@@ -45,20 +46,37 @@ export const CardCounterModal: React.FC<CardCounterModalProps> = ({
     if (open) setTab(initialTab);
   }, [initialTab, open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const remainingPool = getRemainingPool(memory.deckCount, humanHand, memory.playedCardIds);
   const rankCounts = countByRank(remainingPool);
   const maxPerRank = (r: Rank) => (r >= 15 ? memory.deckCount : memory.deckCount * 4);
 
-  return (
-    <div
-      className={`fixed z-50 w-[min(410px,calc(100%-20px))] rounded-2xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden ${
-        vp.isCompactHeight
-          ? 'top-10 right-2 max-h-[calc(100%-46px)]'
-          : 'top-12 md:top-16 right-2.5 md:right-4 max-h-[82%]'
-      }`}
-    >
+  return createPortal(
+    <>
+      {(vp.isMobile || vp.isCompactHeight) && (
+        <div
+          data-testid="card-counter-backdrop"
+          onClick={onClose}
+          className="fixed inset-0 z-[80] bg-black/40"
+        />
+      )}
+      <div
+        className={`fixed z-[85] w-[min(410px,calc(100%-20px))] rounded-2xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden ${
+          vp.isCompactHeight
+            ? 'top-10 right-2 max-h-[calc(100%-46px)]'
+            : 'top-12 md:top-16 right-2.5 md:right-4 max-h-[82%]'
+        }`}
+      >
       {/* Header Tabs */}
       <div className={`flex items-center justify-between ${vp.isCompactHeight ? 'px-2.5 py-1.5' : 'px-3.5 py-2.5'} border-b border-amber-300/20 bg-slate-950/60`}>
         <div className="flex items-center gap-1">
@@ -254,5 +272,7 @@ export const CardCounterModal: React.FC<CardCounterModalProps> = ({
         )}
       </div>
     </div>
+    </>,
+    getStageRoot(),
   );
 };

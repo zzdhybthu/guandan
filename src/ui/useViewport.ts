@@ -218,3 +218,15 @@ export const ViewportProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 export function useViewport(): ViewportMetrics {
   return useContext(ViewportContext);
 }
+
+/**
+ * Returns the root stage DOM node (inside the 90°-rotated stage when rotated)
+ * so portals never get trapped by backdrop-filter / overflow-hidden ancestors
+ * while still rotating seamlessly with the stage.
+ */
+export function getStageRoot(): HTMLElement {
+  if (typeof document === 'undefined') {
+    return null as unknown as HTMLElement;
+  }
+  return document.getElementById('salon-stage-root') ?? document.body;
+}

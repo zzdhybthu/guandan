@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Card, RANK_LABELS, SUIT_NAMES_ZH, SUIT_SYMBOLS } from '../../engine/core/types';
 import { BashifenDeclaration } from '../../engine/games/bashifen/types';
 import { CardBack } from './CardBack';
@@ -55,6 +55,7 @@ export const DrawPileArea: React.FC<DrawPileAreaProps> = ({
   const layers = Math.max(1, Math.min(7, Math.ceil(remainingInPile / 15)));
   const vp = useViewport();
   const isCompactLandscape = vp.isCompactHeight;
+  const wasPendingOnDownRef = useRef(false);
   const deckSize: 'xs' | 'sm' | 'lg' = isCompactLandscape ? 'xs' : vp.isMobile ? 'sm' : 'lg';
   const deckBoxClass = isCompactLandscape
     ? 'w-[50px] h-[70px]'
@@ -70,10 +71,11 @@ export const DrawPileArea: React.FC<DrawPileAreaProps> = ({
           <div
             onClick={() => {
               if (isHumanDrawTurn && !pendingDraw) onDrawClick();
-              else if (pendingDraw) onPlacePendingAtCursor();
+              else if (pendingDraw && wasPendingOnDownRef.current) onPlacePendingAtCursor();
             }}
             onPointerDown={(e) => {
               if (e.button !== 0) return;
+              wasPendingOnDownRef.current = Boolean(pendingDraw);
               if (isHumanDrawTurn && !pendingDraw) {
                 onStartDragDraw(e);
               }
@@ -211,10 +213,11 @@ export const DrawPileArea: React.FC<DrawPileAreaProps> = ({
           <div
             onClick={() => {
               if (isHumanDrawTurn && !pendingDraw) onDrawClick();
-              else if (pendingDraw) onPlacePendingAtCursor();
+              else if (pendingDraw && wasPendingOnDownRef.current) onPlacePendingAtCursor();
             }}
             onPointerDown={(e) => {
               if (e.button !== 0) return;
+              wasPendingOnDownRef.current = Boolean(pendingDraw);
               if (isHumanDrawTurn && !pendingDraw) {
                 onStartDragDraw(e);
               }

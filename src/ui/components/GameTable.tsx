@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AISearchStats,
   AISeatConfig,
@@ -76,12 +77,13 @@ import { SeatPanel } from './SeatPanel';
 import { CardCounterModal } from './CardCounterModal';
 import { VfxEvent, VfxOverlay } from './VfxOverlay';
 import { HintConfigControl } from './HintConfigControl';
-import { useViewport } from '../useViewport';
+import { getStageRoot, useViewport } from '../useViewport';
 import {
   ArrowLeft,
   BookOpen,
   Brain,
   Calculator,
+  Check,
   Crown,
   Eye,
   History,
@@ -467,6 +469,13 @@ export const GameTable: React.FC<GameTableProps> = ({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === 'Escape') {
+        if (emoteMenuOpen) setEmoteMenuOpen(false);
+        if (editingAiSeat !== null) setEditingAiSeat(null);
+        if (showLastTrick) setShowLastTrick(false);
+        return;
+      }
 
       const lower = e.key.toLowerCase();
 
@@ -2084,47 +2093,66 @@ export const GameTable: React.FC<GameTableProps> = ({
         />
       </main>
 
-      {/* Unified Floating Quick Voice Emote Popover (never clipped by felt overflow-hidden in portrait OR landscape!) */}
-      {emoteMenuOpen && (
-        <>
-          <div
-            data-testid="emote-backdrop"
-            className="fixed inset-0 z-[75]"
-            onClick={() => setEmoteMenuOpen(false)}
-          />
-          <div
-            className={`fixed z-[80] rounded-2xl salon-glass border-amber-300/50 p-2 shadow-2xl overflow-y-auto ${
-              vp.isCompactHeight
-                ? 'left-3 bottom-9 w-[min(380px,calc(100%-24px))] max-h-[220px] grid grid-cols-2 gap-1'
-                : 'left-3 bottom-[245px] md:bottom-[230px] w-[min(260px,calc(100%-24px))] max-h-[290px] flex flex-col gap-1'
-            }`}
-          >
-            {QUICK_EMOTES.map((em, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => {
-                  setEmoteMenuOpen(false);
-                  voicePack.play(em.kind, em.speak, 'player', em.clipKey);
-                  if (em.kind === 'cappuccino') {
-                    triggerVfx('给阿姨倒一杯卡布奇诺！', 'cappuccino', '玩家高光时刻', {
-                      name: '你',
-                      avatar: humanProfile.avatar,
-                    });
-                  } else if (em.kind === 'high_win') {
-                    triggerVfx('得得得得得得得得得！', 'gold', '你发起了欢乐语音');
-                  } else {
-                    triggerVfx(em.label, 'violet', '玩家趣味语音');
-                  }
-                }}
-                className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-amber-400/20 text-[11px] md:text-xs text-amber-100 font-semibold transition cursor-pointer"
+      {/* Unified Floating Quick Voice Emote Popover (portal to stage root — never clipped, always closable!) */}
+      {emoteMenuOpen &&
+        createPortal(
+          <>
+            <div
+              data-testid="emote-backdrop"
+              className="fixed inset-0 z-[85] bg-black/40"
+              onClick={() => setEmoteMenuOpen(false)}
+            />
+            <div
+              className={`fixed z-[90] rounded-2xl salon-glass border-amber-300/50 p-2 shadow-2xl flex flex-col gap-1.5 ${
+                vp.isCompactHeight
+                  ? 'left-3 bottom-9 w-[min(390px,calc(100%-24px))] max-h-[240px]'
+                  : 'left-3 bottom-[245px] md:bottom-[230px] w-[min(270px,calc(100%-24px))] max-h-[320px]'
+              }`}
+            >
+              <div className="flex items-center justify-between px-1.5 pb-1 border-b border-white/10 shrink-0">
+                <span className="text-[11px] font-bold text-amber-200">趣味语音表情</span>
+                <button
+                  type="button"
+                  aria-label="关闭语音表情"
+                  onClick={() => setEmoteMenuOpen(false)}
+                  className="p-0.5 rounded-lg bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div
+                className={`overflow-y-auto ${
+                  vp.isCompactHeight ? 'grid grid-cols-2 gap-1' : 'flex flex-col gap-1'
+                }`}
               >
-                {em.label}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
+                {QUICK_EMOTES.map((em, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setEmoteMenuOpen(false);
+                      voicePack.play(em.kind, em.speak, 'player', em.clipKey);
+                      if (em.kind === 'cappuccino') {
+                        triggerVfx('给阿姨倒一杯卡布奇诺！', 'cappuccino', '玩家高光时刻', {
+                          name: '你',
+                          avatar: humanProfile.avatar,
+                        });
+                      } else if (em.kind === 'high_win') {
+                        triggerVfx('得得得得得得得得得！', 'gold', '你发起了欢乐语音');
+                      } else {
+                        triggerVfx(em.label, 'violet', '玩家趣味语音');
+                      }
+                    }}
+                    className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-amber-400/20 text-[11px] md:text-xs text-amber-100 font-semibold transition cursor-pointer"
+                  >
+                    {em.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>,
+          getStageRoot(),
+        )}
 
       {/* Floating Drag Ghost when dragging directly off the Draw Pile (rotation-aware!) */}
       {draggingDraw && (() => {
@@ -2143,130 +2171,164 @@ export const GameTable: React.FC<GameTableProps> = ({
       })()}
 
       {/* Bashifen Last Completed Trick Popover */}
-      {showLastTrick && state.gameId === 'bashifen' && state.lastCompletedTrick && (
-        <div className="fixed top-12 md:top-16 left-3 md:left-5 z-50 w-[min(360px,calc(100%-24px))] max-h-[80%] overflow-y-auto rounded-2xl salon-glass border-amber-300/45 p-3.5 md:p-4 shadow-2xl space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="font-serif-jp font-bold text-xs text-amber-200">
-              上一墩回顾 · 赢家：{state.players[state.lastCompletedTrick.winnerSeat].name}
-              {state.lastCompletedTrick.pointsWon > 0 ? `（闲家 +${state.lastCompletedTrick.pointsWon}分）` : ''}
-            </span>
-            <button type="button" onClick={() => setShowLastTrick(false)} className="text-slate-400 hover:text-white cursor-pointer">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="space-y-2">
-            {state.lastCompletedTrick.plays.map((p) => (
-              <div key={p.seat} className="flex items-center justify-between gap-2 bg-slate-950/60 rounded-xl px-2.5 py-1.5">
-                <span className="text-xs font-bold text-slate-200 w-16 truncate">
-                  {state.players[p.seat].name}
+      {showLastTrick &&
+        state.gameId === 'bashifen' &&
+        state.lastCompletedTrick &&
+        createPortal(
+          <>
+            {(vp.isMobile || vp.isCompactHeight) && (
+              <div className="fixed inset-0 z-[80] bg-black/40" onClick={() => setShowLastTrick(false)} />
+            )}
+            <div
+              className={`fixed z-[85] w-[min(360px,calc(100%-24px))] overflow-y-auto rounded-2xl salon-glass border-amber-300/45 p-3 md:p-4 shadow-2xl space-y-2 ${
+                vp.isCompactHeight ? 'top-10 left-2 max-h-[calc(100%-48px)]' : 'top-12 md:top-16 left-3 md:left-5 max-h-[80%]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-serif-jp font-bold text-xs text-amber-200">
+                  上一墩回顾 · 赢家：{state.players[state.lastCompletedTrick.winnerSeat].name}
+                  {state.lastCompletedTrick.pointsWon > 0 ? `（闲家 +${state.lastCompletedTrick.pointsWon}分）` : ''}
                 </span>
-                <div className="flex -space-x-4">
-                  {p.cards.map((c) => (
-                    <PlayingCard key={c.id} card={c} size="xs" badges={getCardBadges(c)} />
+                <button
+                  type="button"
+                  aria-label="关闭上一墩回顾"
+                  onClick={() => setShowLastTrick(false)}
+                  className="p-1 rounded-lg bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {state.lastCompletedTrick.plays.map((p) => (
+                  <div key={p.seat} className="flex items-center justify-between gap-2 bg-slate-950/60 rounded-xl px-2.5 py-1.5">
+                    <span className="text-xs font-bold text-slate-200 w-16 truncate">
+                      {state.players[p.seat].name}
+                    </span>
+                    <div className="flex -space-x-4">
+                      {p.cards.map((c) => (
+                        <PlayingCard key={c.id} card={c} size="xs" badges={getCardBadges(c)} />
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </>,
+          getStageRoot(),
+        )}
+
+      {/* Live In-Game AI Strength & Vision Editor Modal */}
+      {editingAiPlayer &&
+        editingAiPlayer.aiConfig &&
+        createPortal(
+          <div
+            data-testid="ai-editor-backdrop"
+            onClick={() => setEditingAiSeat(null)}
+            className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-xs flex items-center justify-center p-2.5 md:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`w-[min(380px,calc(100%-24px))] max-h-[92%] overflow-y-auto rounded-2xl salon-glass border-amber-300/55 shadow-2xl ${
+                vp.isCompactHeight ? 'p-3 space-y-2.5' : 'p-4 md:p-5 space-y-3.5'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <img
+                    src={CHARACTERS[editingAiPlayer.characterId].avatar}
+                    alt={editingAiPlayer.name}
+                    className={`${vp.isCompactHeight ? 'w-9 h-9' : 'w-11 h-11'} rounded-full border-2 border-amber-300 object-cover shrink-0`}
+                  />
+                  <div>
+                    <h3 className="font-serif-jp font-black text-sm md:text-base text-amber-100">
+                      实时调整 · {editingAiPlayer.name}
+                    </h3>
+                    <p className="text-[10px] md:text-[11px] text-slate-400">修改后将在该 AI 下一回合立即生效</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="关闭AI强度调整"
+                  onClick={() => setEditingAiSeat(null)}
+                  className="p-1 rounded-lg bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs gap-1">
+                  <span className="text-slate-200 font-bold whitespace-nowrap">推演步数 N</span>
+                  <span className="text-amber-300 font-black whitespace-nowrap">
+                    N={editingAiPlayer.aiConfig.depthN}步 ({formatDepthRounds(editingAiPlayer.aiConfig.depthN, 4)} · {getDepthTitle(editingAiPlayer.aiConfig.depthN)})
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={120}
+                  value={editingAiPlayer.aiConfig.depthN}
+                  onChange={(e) =>
+                    updateLiveAiConfig(editingAiPlayer.seat, { depthN: Number(e.target.value) })
+                  }
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+                <div className="grid grid-cols-6 gap-1 text-[10px]">
+                  {[4, 8, 16, 32, 60, 120].map((presetN) => (
+                    <button
+                      key={presetN}
+                      type="button"
+                      onClick={() => updateLiveAiConfig(editingAiPlayer.seat, { depthN: presetN })}
+                      className={`py-1 rounded-lg border transition cursor-pointer whitespace-nowrap ${
+                        editingAiPlayer.aiConfig?.depthN === presetN
+                          ? 'bg-amber-400/25 border-amber-300 text-amber-100 font-bold'
+                          : 'bg-slate-900/70 border-white/10 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {presetN}步
+                    </button>
                   ))}
                 </div>
               </div>
-            ))}
-          </div>
-        </div>
-      )}
 
-      {/* Live In-Game AI Strength & Vision Editor Modal */}
-      {editingAiPlayer && editingAiPlayer.aiConfig && (
-        <div
-          onClick={() => setEditingAiSeat(null)}
-          className="fixed inset-0 z-[65] bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 md:p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-[min(380px,calc(100%-24px))] max-h-[92%] overflow-y-auto rounded-2xl salon-glass border-amber-300/55 p-4 md:p-5 shadow-2xl space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <img
-                  src={CHARACTERS[editingAiPlayer.characterId].avatar}
-                  alt={editingAiPlayer.name}
-                  className="w-11 h-11 rounded-full border-2 border-amber-300 object-cover"
-                />
-                <div>
-                  <h3 className="font-serif-jp font-black text-base text-amber-100">
-                    实时调整 · {editingAiPlayer.name}
-                  </h3>
-                  <p className="text-[11px] text-slate-400">修改后将在该 AI 下一回合立即生效</p>
+              <div className="space-y-1.5">
+                <div className="text-xs text-slate-200 font-bold flex items-center gap-1.5">
+                  <Eye className="w-3.5 h-3.5 text-sky-300" />
+                  视野模式
                 </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['none', 'teammate', 'all'] as VisionMode[]).map((vm) => (
+                    <button
+                      key={vm}
+                      type="button"
+                      onClick={() => updateLiveAiConfig(editingAiPlayer.seat, { vision: vm })}
+                      className={`py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer whitespace-nowrap ${
+                        editingAiPlayer.aiConfig?.vision === vm
+                          ? 'bg-amber-400/28 border-amber-300 text-amber-100'
+                          : 'bg-slate-900/70 border-white/10 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {VISION_LABELS[vm].short}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] md:text-[11px] text-slate-400">
+                  {VISION_LABELS[editingAiPlayer.aiConfig.vision].desc}
+                </p>
               </div>
+
               <button
                 type="button"
                 onClick={() => setEditingAiSeat(null)}
-                className="p-1 rounded-lg hover:bg-white/10 text-slate-300 cursor-pointer"
+                className="w-full py-1.5 rounded-xl bg-amber-400/22 hover:bg-amber-400/32 border border-amber-300/55 text-amber-100 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <Check className="w-3.5 h-3.5" />
+                完成
               </button>
             </div>
-
-            <div className="space-y-2">
-              <div className="flex justify-between text-xs">
-                <span className="text-slate-200 font-bold">推演步数 N</span>
-                <span className="text-amber-300 font-black">
-                  N = {editingAiPlayer.aiConfig.depthN} 步 ({formatDepthRounds(editingAiPlayer.aiConfig.depthN, 4)} · {getDepthTitle(editingAiPlayer.aiConfig.depthN)})
-                </span>
-              </div>
-              <input
-                type="range"
-                min={1}
-                max={120}
-                value={editingAiPlayer.aiConfig.depthN}
-                onChange={(e) =>
-                  updateLiveAiConfig(editingAiPlayer.seat, { depthN: Number(e.target.value) })
-                }
-                className="w-full accent-amber-400 cursor-pointer"
-              />
-              <div className="flex justify-between gap-1 text-[10px]">
-                {[4, 8, 16, 32, 60, 120].map((presetN) => (
-                  <button
-                    key={presetN}
-                    type="button"
-                    onClick={() => updateLiveAiConfig(editingAiPlayer.seat, { depthN: presetN })}
-                    className={`flex-1 py-1 rounded-lg border transition cursor-pointer ${
-                      editingAiPlayer.aiConfig?.depthN === presetN
-                        ? 'bg-amber-400/25 border-amber-300 text-amber-100 font-bold'
-                        : 'bg-slate-900/70 border-white/10 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {presetN}步
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <div className="text-xs text-slate-200 font-bold flex items-center gap-1.5">
-                <Eye className="w-3.5 h-3.5 text-sky-300" />
-                视野模式
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {(['none', 'teammate', 'all'] as VisionMode[]).map((vm) => (
-                  <button
-                    key={vm}
-                    type="button"
-                    onClick={() => updateLiveAiConfig(editingAiPlayer.seat, { vision: vm })}
-                    className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                      editingAiPlayer.aiConfig?.vision === vm
-                        ? 'bg-amber-400/28 border-amber-300 text-amber-100'
-                        : 'bg-slate-900/70 border-white/10 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {VISION_LABELS[vm].short}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[11px] text-slate-400">
-                {VISION_LABELS[editingAiPlayer.aiConfig.vision].desc}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          getStageRoot(),
+        )}
 
       {/* Card Counter & AI Telemetry Floating Modal */}
       <CardCounterModal

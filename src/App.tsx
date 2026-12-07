@@ -62,6 +62,7 @@ function AppStage() {
   return (
     <div className="w-screen h-[100dvh] overflow-hidden bg-[#0b0f1d]">
       <div
+        id="salon-stage-root"
         data-rotated-stage={vp.rotated ? 'true' : 'false'}
         style={stageStyle}
         className="overflow-hidden bg-[#0b0f1d] touch-manipulation select-none"

@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Card, HintConfig, VisionMode } from '../../engine/core/types';
 import { PlayingCard, PlayingCardBadges } from './PlayingCard';
 import { soundEngine } from '../../audio/soundEngine';
 import { getDepthTitle, VISION_LABELS } from '../characters';
-import { useViewport } from '../useViewport';
+import { getStageRoot, useViewport } from '../useViewport';
 import {
   ArrowUpDown,
   Brain,
+  Check,
   Eye,
   Keyboard,
   Layers,
@@ -19,6 +21,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Ungroup,
+  X,
 } from 'lucide-react';
 
 export interface HandSlot {
@@ -83,6 +86,7 @@ interface InternalDrag {
   sourceCardId: string;
   initiallySelected: boolean;
   pointerType: string;
+  allowTouchReorder: boolean;
   draggedCardIds: string[];
   draggedCards: Card[];
   /** Stage coordinates (rotation-aware) */
@@ -138,6 +142,7 @@ export const HandDock: React.FC<HandDockProps> = ({
   const [focusedSlotIdx, setFocusedSlotIdx] = useState<number>(0);
   const [keyboardActive, setKeyboardActive] = useState(false);
   const [hintSettingsOpen, setHintSettingsOpen] = useState(false);
+  const hintPopoverRef = useRef<HTMLDivElement>(null);
   const [swipeSelecting, setSwipeSelecting] = useState<{ mode: 'select' | 'deselect'; visited: Set<string> } | null>(
     null,
   );
@@ -159,6 +164,25 @@ export const HandDock: React.FC<HandDockProps> = ({
   // - Mobile landscape (height < 540px): crisp 62x90px ('ms'), single row leaving generous felt!
   // - Mobile portrait (<640px wide): crisp 72x104px ('sm'), automatic 2-row layout when >12 slots!
   const vp = useViewport();
+
+  // Close Hint Settings popover cleanly on Escape or desktop outside-click
+  useEffect(() => {
+    if (!hintSettingsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setHintSettingsOpen(false);
+    };
+    const onDocDown = (e: PointerEvent) => {
+      if (vp.width >= 1024 && hintPopoverRef.current && !hintPopoverRef.current.contains(e.target as Node)) {
+        setHintSettingsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDocDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDocDown);
+    };
+  }, [hintSettingsOpen, vp.width]);
   const useCompactCard = vp.isMobile || vp.isCompactHeight;
   const cardSize: 'ms' | 'sm' | 'md' = vp.isCompactHeight ? 'ms' : vp.isMobile ? 'sm' : 'md';
   const cardWidth = cardSize === 'ms' ? 62 : cardSize === 'sm' ? 72 : 106;
@@ -332,6 +356,24 @@ export const HandDock: React.FC<HandDockProps> = ({
     [slots, focusedSlotIdx, onSlotsChange],
   );
 
+  // Long-press (260ms) during playing phase upgrades touch hold into drag-to-reorder mode!
+  useEffect(() => {
+    if (!drag || drag.active || drag.pointerType === 'mouse' || drag.allowTouchReorder) return;
+    const timer = window.setTimeout(() => {
+      setDrag((prev) => {
+        if (!prev || prev.active || prev.allowTouchReorder) return prev;
+        soundEngine.playSelect(true);
+        try {
+          navigator.vibrate?.(15);
+        } catch {
+          // ignore unsupported vibrate
+        }
+        return { ...prev, allowTouchReorder: true, active: true };
+      });
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [drag]);
+
   // Global pointer drag-and-drop & mobile horizontal swipe-select disambiguation
   useEffect(() => {
     if (!drag) return;
@@ -342,8 +384,9 @@ export const HandDock: React.FC<HandDockProps> = ({
       const dy = pt.y - drag.startY;
       const dist = Math.hypot(dx, dy);
 
-      // On touch/pen: horizontal swipe across cards triggers native 欢乐斗地主 multi-card slide-to-select!
-      if (!drag.active && drag.pointerType !== 'mouse' && dist >= 10) {
+      // During playing phase on touch/pen (before long-press): horizontal swipe = 欢乐斗地主 multi-card slide-to-select!
+      // During drawing phase (allowTouchReorder === true): dragging ANY card immediately reorders your hand!
+      if (!drag.active && drag.pointerType !== 'mouse' && !drag.allowTouchReorder && dist >= 10) {
         if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
           const mode: 'select' | 'deselect' = drag.initiallySelected ? 'deselect' : 'select';
           const next = new Set(selectedIdsRef.current);
@@ -366,11 +409,12 @@ export const HandDock: React.FC<HandDockProps> = ({
           setSwipeSelecting({ mode, visited });
           return;
         }
-        // On touch, only start drag if pulling upward (drag-to-play); ignore downward accidental drift
+        // On touch in playing phase (without long-press), only start drag if pulling upward (drag-to-play)
         if (dy > 0) return;
       }
 
-      const movedEnough = drag.active || dist >= (drag.pointerType === 'mouse' ? 8 : 16);
+      const activateThreshold = drag.pointerType === 'mouse' ? 8 : drag.allowTouchReorder ? 10 : 16;
+      const movedEnough = drag.active || dist >= activateThreshold;
 
       const rawDockRect = dockRef.current?.getBoundingClientRect();
       const dockRect = rawDockRect ? vp.rectToStage(rawDockRect) : undefined;
@@ -404,7 +448,7 @@ export const HandDock: React.FC<HandDockProps> = ({
         suppressClickRef.current = true;
         window.setTimeout(() => {
           suppressClickRef.current = false;
-        }, 80);
+        }, 120);
 
         if (current.overPlayZone && phase === 'playing' && isHumanTurn) {
           if (onPlayDirectCards && onPlayDirectCards(current.draggedCards)) {
@@ -415,8 +459,8 @@ export const HandDock: React.FC<HandDockProps> = ({
           return null;
         }
 
-        // On touch, if released inside HandDock without reaching felt, cancel cleanly without scrambling hand
-        if (current.pointerType !== 'mouse') {
+        // In playing phase on touch without long-press reorder mode, cancel cleanly if released inside HandDock
+        if (current.pointerType !== 'mouse' && !current.allowTouchReorder) {
           return null;
         }
 
@@ -788,7 +832,7 @@ export const HandDock: React.FC<HandDockProps> = ({
             )}
 
             {/* N-Step AI Hint Split Button + Strength Popover */}
-            <div className="relative flex items-center">
+            <div ref={hintPopoverRef} className="relative flex items-center shrink-0">
               <button
                 type="button"
                 disabled={hintLoading}
@@ -822,72 +866,112 @@ export const HandDock: React.FC<HandDockProps> = ({
                 <SlidersHorizontal className="w-3 h-3" />
               </button>
 
-              {hintSettingsOpen && onUpdateHintConfig && (
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="fixed left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 lg:top-auto lg:translate-y-0 lg:absolute lg:bottom-full lg:mb-2.5 w-[min(300px,calc(100%-24px))] rounded-2xl salon-glass border-amber-300/55 p-3.5 md:p-4 shadow-2xl space-y-2.5 z-[80] text-left"
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-1.5 font-bold text-amber-100">
-                      <Brain className="w-3.5 h-3.5 text-amber-300" />
-                      提示推演强度
-                    </span>
-                    <span className="font-black text-amber-300">
-                      N = {hintConfig.depthN} 步 · {getDepthTitle(hintConfig.depthN)}
-                    </span>
-                  </div>
-
-                  <input
-                    type="range"
-                    min={1}
-                    max={120}
-                    step={1}
-                    value={hintConfig.depthN}
-                    onChange={(e) => onUpdateHintConfig({ depthN: Number(e.target.value) })}
-                    className="w-full accent-amber-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
-                  />
-
-                  <div className="grid grid-cols-6 gap-1 text-[10px]">
-                    {[4, 8, 16, 32, 60, 120].map((presetN) => (
-                      <button
-                        key={presetN}
-                        type="button"
-                        onClick={() => onUpdateHintConfig({ depthN: presetN })}
-                        className={`py-1 rounded-lg border transition cursor-pointer ${
-                          hintConfig.depthN === presetN
-                            ? 'bg-amber-400/25 border-amber-300 text-amber-100 font-bold'
-                            : 'bg-slate-900/70 border-white/10 text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {presetN}步
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="space-y-1.5 pt-2 border-t border-white/10">
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-200">
-                      <Eye className="w-3 h-3 text-sky-300" />
-                      提示视野
-                    </div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {(['none', 'teammate', 'all'] as VisionMode[]).map((vm) => (
+              {hintSettingsOpen && onUpdateHintConfig && (() => {
+                const panel = (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className={`${
+                      vp.width >= 1024
+                        ? 'absolute left-1/2 -translate-x-1/2 bottom-full mb-2.5 z-[80]'
+                        : 'relative z-[96]'
+                    } w-[min(324px,calc(100%-24px))] max-h-[90%] overflow-y-auto rounded-2xl salon-glass border-amber-300/55 p-3.5 md:p-4 shadow-2xl space-y-2.5 text-left`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="flex items-center gap-1.5 font-bold text-amber-100 whitespace-nowrap">
+                        <Brain className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        提示推演强度
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="font-black text-amber-300 whitespace-nowrap">
+                          N={hintConfig.depthN}步 · {getDepthTitle(hintConfig.depthN)}
+                        </span>
                         <button
-                          key={vm}
                           type="button"
-                          onClick={() => onUpdateHintConfig({ vision: vm })}
-                          className={`py-1.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
-                            hintConfig.vision === vm
-                              ? 'bg-amber-400/28 border-amber-300 text-amber-100'
+                          aria-label="关闭提示推演强度"
+                          onClick={() => setHintSettingsOpen(false)}
+                          className="p-1 rounded-lg bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <input
+                      type="range"
+                      min={1}
+                      max={120}
+                      step={1}
+                      value={hintConfig.depthN}
+                      onChange={(e) => onUpdateHintConfig({ depthN: Number(e.target.value) })}
+                      className="w-full accent-amber-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
+                    />
+
+                    <div className="grid grid-cols-6 gap-1 text-[10px]">
+                      {[4, 8, 16, 32, 60, 120].map((presetN) => (
+                        <button
+                          key={presetN}
+                          type="button"
+                          onClick={() => onUpdateHintConfig({ depthN: presetN })}
+                          className={`py-1 rounded-lg border transition cursor-pointer whitespace-nowrap ${
+                            hintConfig.depthN === presetN
+                              ? 'bg-amber-400/25 border-amber-300 text-amber-100 font-bold'
                               : 'bg-slate-900/70 border-white/10 text-slate-400 hover:text-white'
                           }`}
                         >
-                          {VISION_LABELS[vm].short}
+                          {presetN}步
                         </button>
                       ))}
                     </div>
+
+                    <div className="space-y-1.5 pt-2 border-t border-white/10">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-200">
+                        <Eye className="w-3 h-3 text-sky-300" />
+                        提示视野
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(['none', 'teammate', 'all'] as VisionMode[]).map((vm) => (
+                          <button
+                            key={vm}
+                            type="button"
+                            onClick={() => onUpdateHintConfig({ vision: vm })}
+                            className={`py-1.5 rounded-xl text-[11px] font-bold border transition cursor-pointer whitespace-nowrap ${
+                              hintConfig.vision === vm
+                                ? 'bg-amber-400/28 border-amber-300 text-amber-100'
+                                : 'bg-slate-900/70 border-white/10 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {VISION_LABELS[vm].short}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {vp.width < 1024 && (
+                      <button
+                        type="button"
+                        onClick={() => setHintSettingsOpen(false)}
+                        className="w-full py-1.5 rounded-xl bg-amber-400/22 hover:bg-amber-400/32 border border-amber-300/55 text-amber-100 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        完成
+                      </button>
+                    )}
                   </div>
-                </div>
-              )}
+                );
+
+                return vp.width >= 1024
+                  ? panel
+                  : createPortal(
+                      <div
+                        data-testid="hint-settings-backdrop"
+                        onClick={() => setHintSettingsOpen(false)}
+                        className="fixed inset-0 z-[95] bg-black/60 flex items-center justify-center p-3"
+                      >
+                        {panel}
+                      </div>,
+                      getStageRoot(),
+                    );
+              })()}
             </div>
 
             {hintSuggestion && (
@@ -926,7 +1010,7 @@ export const HandDock: React.FC<HandDockProps> = ({
           setHoveredSlotIdx(null);
         }}
         onClick={(e) => {
-          if (pendingDraw && !drag?.active) {
+          if (pendingDraw && !drag?.active && !suppressClickRef.current) {
             e.stopPropagation();
             const idx = computeInsertIndexFromClient(e.clientX, e.clientY);
             onInsertPendingAtSlot(idx);
@@ -1075,9 +1159,9 @@ export const HandDock: React.FC<HandDockProps> = ({
                       badges={getCardBadges(card)}
                       className={isWaitingManualPlacement ? 'cursor-copy' : 'cursor-pointer'}
                       onPointerDown={(e) => {
-                        if (e.button !== 0 || pendingDraw) return;
+                        if (e.button !== 0) return;
                         setFocusedSlotIdx(slotIdx);
-                        if (e.shiftKey) {
+                        if (e.shiftKey && !pendingDraw) {
                           const mode = isSelected ? 'deselect' : 'select';
                           const next = new Set(selectedIds);
                           if (mode === 'select') next.add(card.id);
@@ -1100,6 +1184,7 @@ export const HandDock: React.FC<HandDockProps> = ({
                           sourceCardId: card.id,
                           initiallySelected: isSelected,
                           pointerType: e.pointerType,
+                          allowTouchReorder: phase === 'drawing' || e.pointerType === 'mouse',
                           draggedCardIds: draggedIds,
                           draggedCards,
                           startX: pt.x,
@@ -1158,7 +1243,7 @@ export const HandDock: React.FC<HandDockProps> = ({
                 >
                   <div
                     onPointerDown={(e) => {
-                      if (e.button !== 0 || pendingDraw) return;
+                      if (e.button !== 0) return;
                       e.stopPropagation();
                       setFocusedSlotIdx(slotIdx);
                       const pt = vp.toStagePoint(e.clientX, e.clientY);
@@ -1167,6 +1252,7 @@ export const HandDock: React.FC<HandDockProps> = ({
                         sourceCardId: slot.cardIds[0],
                         initiallySelected: allStackSelected,
                         pointerType: e.pointerType,
+                        allowTouchReorder: true,
                         draggedCardIds: slot.cardIds.slice(),
                         draggedCards: stackCards,
                         startX: pt.x,
@@ -1218,7 +1304,7 @@ export const HandDock: React.FC<HandDockProps> = ({
                           badges={getCardBadges(card)}
                           className="cursor-pointer"
                           onPointerDown={(e) => {
-                            if (e.button !== 0 || pendingDraw) return;
+                            if (e.button !== 0) return;
                             e.stopPropagation();
                             setFocusedSlotIdx(slotIdx);
                             const pt = vp.toStagePoint(e.clientX, e.clientY);
@@ -1227,6 +1313,7 @@ export const HandDock: React.FC<HandDockProps> = ({
                               sourceCardId: card.id,
                               initiallySelected: isSel,
                               pointerType: e.pointerType,
+                              allowTouchReorder: true,
                               draggedCardIds: slot.cardIds.slice(),
                               draggedCards: stackCards,
                               startX: pt.x,
