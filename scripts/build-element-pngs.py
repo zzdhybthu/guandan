@@ -13,6 +13,7 @@ import sys
 import numpy as np
 from PIL import Image
 from rembg import new_session, remove
+from scipy import ndimage
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SRC_DIR = os.path.join(ROOT_DIR, "art-sources", "elements")
@@ -38,6 +39,35 @@ def process_one(session, src_path: str, out_path: str) -> tuple[np.ndarray, floa
     cut_rgba = np.asarray(cut.convert("RGBA"), dtype=np.float32)
     alpha = cut_rgba[:, :, 3] / 255.0
 
+    # Rescue large detached foreground props (e.g., floating balloons + thin connecting strings)
+    # that `isnet-anime` sometimes drops when separated from the main character silhouette.
+    # Restrict hole-filling strictly to components detached from the neural character mask so
+    # enclosed background pockets (between hair strands or legs) stay 100% transparent!
+    dist = np.linalg.norm(arr - bg[None, None, :], axis=2)
+    fg_seed = dist > 20.0
+    detached_seed = fg_seed & (alpha < 0.15)
+    detached_filled = ndimage.binary_fill_holes(detached_seed)
+    labeled, n_comp = ndimage.label(detached_filled)
+    if n_comp > 0:
+        counts = np.bincount(labeled.ravel())
+        counts[0] = 0
+        # Keep only substantial detached props (>= 2000 px, ignores tiny background sparkles)
+        large_ids = np.where(counts >= 2000)[0]
+        if len(large_ids) > 0:
+            large_mask = np.isin(labeled, large_ids)
+            # Also include thin connecting lines (e.g., balloon string) touching any large prop
+            bridge_seed = (dist > 14.0) & (alpha < 0.5)
+            bridge_lbl, _ = ndimage.label(bridge_seed)
+            touching_ids = np.unique(bridge_lbl[large_mask & (bridge_lbl > 0)])
+            if len(touching_ids) > 0:
+                rescue_hard = np.isin(bridge_lbl, touching_ids) | large_mask
+            else:
+                rescue_hard = large_mask
+            prop_dilated = ndimage.binary_dilation(rescue_hard, iterations=1)
+            edge_alpha = np.clip((dist - 8.0) / 14.0, 0.0, 1.0)
+            prop_alpha = np.where(rescue_hard, 1.0, np.where(prop_dilated, edge_alpha, 0.0))
+            alpha = np.maximum(alpha, prop_alpha)
+
     # Clean tiny dust alpha noise (< 3%) and keep full opacity where model is confident (> 97%)
     alpha = np.where(alpha < 0.03, 0.0, alpha)
     alpha = np.where(alpha > 0.97, 1.0, alpha)
@@ -57,21 +87,30 @@ def process_one(session, src_path: str, out_path: str) -> tuple[np.ndarray, floa
 
 
 def main():
-    files = sorted(glob.glob(os.path.join(SRC_DIR, "el-*.jpg")))
+    filters = sys.argv[1:]
+    base_files = sorted(glob.glob(os.path.join(SRC_DIR, "el-*.jpg")))
+    suit_files = sorted(glob.glob(os.path.join(SRC_DIR, "suits", "el-*.jpg")))
+    all_files = base_files + suit_files
+    if filters:
+        files = [f for f in all_files if any(flt in os.path.relpath(f, SRC_DIR) for flt in filters)]
+    else:
+        files = all_files
+
     if not files:
-        print(f"No source JPGs found in {SRC_DIR}", file=sys.stderr)
+        print(f"No source JPGs matched in {SRC_DIR}", file=sys.stderr)
         sys.exit(1)
 
-    print("Loading isnet-anime neural anime matting model...")
+    print(f"Loading isnet-anime neural anime matting model for {len(files)} file(s)...")
     session = new_session("isnet-anime")
 
     outputs = []
     for src in files:
-        name = os.path.basename(src).replace(".jpg", ".png")
-        dst = os.path.join(OUT_DIR, name)
+        rel = os.path.relpath(src, SRC_DIR).replace(".jpg", ".png")
+        dst = os.path.join(OUT_DIR, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
         bg, pct = process_one(session, src, dst)
-        print(f"{name:18s} bg=({bg[0]:.1f},{bg[1]:.1f},{bg[2]:.1f}) trans={pct:.1f}%", flush=True)
-        outputs.append((name, dst))
+        print(f"{rel:28s} bg=({bg[0]:.1f},{bg[1]:.1f},{bg[2]:.1f}) trans={pct:.1f}%", flush=True)
+        outputs.append((rel, dst))
 
     audit_dir = os.environ.get("AUDIT_DIR")
     if audit_dir:
