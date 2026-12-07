@@ -577,4 +577,76 @@ describe('Proof 3: Complete Combo Coverage, Structural Evaluation & Tactical Cor
     const endCombo = resEndgame.move.meta?.combo as { bombPower?: number } | undefined;
     expect(endCombo?.bombPower ?? 0).toBeGreaterThanOrEqual(5);
   }, 20000);
+
+  it('Guandan tribute & return_tribute keep remainingCountsBySeat synced and pin known transfers without leaking private returns', () => {
+    const base = dealGuandanFully(makeTestConfig('guandan'));
+    // Force a single-down tribute task: seat 3 tributes to seat 0
+    const tribStart: GuandanState = {
+      ...base,
+      phase: 'tribute',
+      tributeTasks: [{ fromSeat: 3, toSeat: 0, stage: 'tribute' }],
+      tributeTransfers: [],
+      currentTurnSeat: 3,
+      memory: {
+        ...base.memory,
+        remainingCountsBySeat: { 0: 27, 1: 27, 2: 27, 3: 27 },
+      },
+    };
+
+    // 1. Seat 3 tributes its highest eligible card to Seat 0
+    const tribMoves = GuandanPlugin.generateLegalMoves(tribStart, 3);
+    expect(tribMoves.length).toBeGreaterThan(0);
+    const tribCard = tribMoves[0].cards![0];
+    const afterTrib = GuandanPlugin.applyMove(tribStart, tribMoves[0]);
+
+    // Verify exact remainingCountsBySeat sync (28, 27, 27, 26)
+    expect(afterTrib.memory.remainingCountsBySeat).toEqual({ 0: 28, 1: 27, 2: 27, 3: 26 });
+
+    // Verify Seat 0 determinization during return_tribute preserves exact counts & 108 unique cards!
+    const detMid = GuandanPlugin.createDeterminizedState(afterTrib, 0, 'none', 77);
+    expect(detMid.hands.map((h) => h.length)).toEqual([28, 27, 27, 26]);
+    expect(new Set(detMid.hands.flat().map((c) => c.id)).size).toBe(108);
+
+    // 2. Seat 0 returns a legal card to Seat 3 -> transitions to playing phase (Seat 3 leads!)
+    const retMoves = GuandanPlugin.generateLegalMoves(afterTrib, 0);
+    expect(retMoves.length).toBeGreaterThan(0);
+    const retCard = retMoves[0].cards![0];
+    const afterRet = GuandanPlugin.applyMove(afterTrib, retMoves[0]);
+    expect(afterRet.phase).toBe('playing');
+    expect(afterRet.memory.remainingCountsBySeat).toEqual({ 0: 27, 1: 27, 2: 27, 3: 27 });
+
+    // 3. Public tribute card MUST be pinned in Seat 0 for all hidden observers (Seat 1, Seat 2, Seat 3)
+    for (const obs of [1, 2, 3]) {
+      const det = GuandanPlugin.createDeterminizedState(afterRet, obs, 'none', 100 + obs);
+      expect(det.hands[0].some((c) => c.id === tribCard.id)).toBe(true);
+      expect(new Set(det.hands.flat().map((c) => c.id)).size).toBe(108);
+    }
+
+    // 4. Returned card MUST be pinned in Seat 3 for Seat 0 ('none') AND Seat 2 ('teammate')
+    const detS0 = GuandanPlugin.createDeterminizedState(afterRet, 0, 'none', 555);
+    expect(detS0.hands[3].some((c) => c.id === retCard.id)).toBe(true);
+    const detS2Mate = GuandanPlugin.createDeterminizedState(afterRet, 2, 'teammate', 556);
+    expect(detS2Mate.hands[3].some((c) => c.id === retCard.id)).toBe(true);
+
+    // 5. Uninvolved Seat 1 ('none') MUST NOT leak/pin Seat 0's face-down returned card to Seat 3!
+    let s1HasRetInS3 = 0;
+    for (let seed = 1; seed <= 25; seed++) {
+      const detS1 = GuandanPlugin.createDeterminizedState(afterRet, 1, 'none', seed * 31);
+      if (detS1.hands[3].some((c) => c.id === retCard.id)) s1HasRetInS3++;
+    }
+    expect(s1HasRetInS3).toBeLessThan(25); // Randomly distributed across unseen hands, NOT pinned!
+
+    // 6. Once Seat 3 plays `retCard`, it is NO LONGER pinned anywhere (108-card conservation holds!)
+    const playRetCombo = analyzeGuandanCombo([retCard], afterRet.currentLevel)[0];
+    const afterPlayRet = GuandanPlugin.applyMove(afterRet, {
+      type: 'play',
+      seat: 3,
+      cards: [retCard],
+      meta: { combo: playRetCombo },
+      label: playRetCombo.label,
+    });
+    const detAfterPlay = GuandanPlugin.createDeterminizedState(afterPlayRet, 0, 'none', 999);
+    expect(detAfterPlay.hands.flat().some((c) => c.id === retCard.id)).toBe(false);
+    expect(detAfterPlay.hands.flat().length + afterPlayRet.memory.playedCardIds.length).toBe(108);
+  });
 });

@@ -35,6 +35,13 @@ export interface GuandanTributeTask {
   tributedCard?: Card;
 }
 
+export interface GuandanTributeTransfer {
+  kind: 'tribute' | 'return_tribute';
+  giverSeat: number;
+  receiverSeat: number;
+  card: Card;
+}
+
 export interface GuandanRoundResult {
   finishOrder: number[]; // seat indices in finish order
   winningTeam: 0 | 1;
@@ -78,6 +85,8 @@ export interface GuandanState {
   hands: Card[][];
   /** Tribute queue (for round 2+) */
   tributeTasks: GuandanTributeTask[];
+  /** Recorded tribute / return-tribute transfers for exact public/scoped card-counting memory */
+  tributeTransfers?: GuandanTributeTransfer[];
   antiTributeMessage: string | null;
 
   /** Current active turn seat during playing phase */

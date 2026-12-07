@@ -285,7 +285,7 @@ function pvsAlphaBeta<TState>(
     } else if (branchPly === 2) {
       cap = 3;
     } else if (branchPly === 3) {
-      cap = 3;
+      cap = 2;
     } else if (branchPly === 4) {
       cap = 2;
     } else if (branchPly === 5 && remainingDepth <= 6) {

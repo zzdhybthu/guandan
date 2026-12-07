@@ -331,6 +331,7 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
       starterSeat: 0,
       hands: [[], [], [], []],
       tributeTasks: [],
+      tributeTransfers: [],
       antiTributeMessage: null,
       currentTurnSeat: 0,
       tableCombo: null,
@@ -388,8 +389,21 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
           ...state,
           hands,
           tributeTasks: tasks,
+          tributeTransfers: [
+            ...(state.tributeTransfers ?? []),
+            { kind: 'tribute', giverSeat: task.fromSeat, receiverSeat: task.toSeat, card },
+          ],
           currentTurnSeat: tasks[0].toSeat,
           lastEventBanner: `${state.players[task.fromSeat].name} 进贡`,
+          memory: {
+            ...state.memory,
+            remainingCountsBySeat: {
+              0: hands[0].length,
+              1: hands[1].length,
+              2: hands[2].length,
+              3: hands[3].length,
+            },
+          },
           history: [
             ...state.history,
             {
@@ -413,9 +427,22 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
           ...state,
           hands,
           tributeTasks: tasks,
+          tributeTransfers: [
+            ...(state.tributeTransfers ?? []),
+            { kind: 'return_tribute', giverSeat: task.toSeat, receiverSeat: task.fromSeat, card },
+          ],
           phase: allDone ? 'playing' : 'tribute',
           currentTurnSeat: allDone ? firstLeadSeat : tasks[0].fromSeat,
           lastEventBanner: allDone ? '进贡完成 · 对局开始！' : '还贡完成',
+          memory: {
+            ...state.memory,
+            remainingCountsBySeat: {
+              0: hands[0].length,
+              1: hands[1].length,
+              2: hands[2].length,
+              3: hands[3].length,
+            },
+          },
           history: [
             ...state.history,
             {
@@ -691,12 +718,37 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
       }
     }
 
+    // Strict information-set pinning of known unplayed tribute / return-tribute cards:
+    // - `tribute` is revealed face-up to all 4 seats -> every observer remembers receiver holds it until played.
+    // - `return_tribute` is handed directly from giver to receiver -> ONLY giver (or giver's teammate under
+    //   `vision: 'teammate'`, i.e., `visibleSeats.has(giverSeat)`) remembers receiver holds it!
+    const playedSet = new Set(state.memory.playedCardIds);
+    const visibleCardIds = new Set<string>();
+    for (const s of visibleSeats) {
+      for (const c of state.hands[s]) visibleCardIds.add(c.id);
+    }
+    const latestTransferByCard = new Map<string, NonNullable<GuandanState['tributeTransfers']>[number]>();
+    for (const tr of state.tributeTransfers ?? []) {
+      latestTransferByCard.set(tr.card.id, tr);
+    }
+    const pinnedHiddenCardsBySeat: Record<number, Card[]> = {};
+    for (const tr of latestTransferByCard.values()) {
+      if (playedSet.has(tr.card.id)) continue;
+      if (visibleSeats.has(tr.receiverSeat)) continue;
+      if (visibleCardIds.has(tr.card.id)) continue;
+      const observerKnows = tr.kind === 'tribute' || visibleSeats.has(tr.giverSeat);
+      if (!observerKnows) continue;
+      if (!pinnedHiddenCardsBySeat[tr.receiverSeat]) pinnedHiddenCardsBySeat[tr.receiverSeat] = [];
+      pinnedHiddenCardsBySeat[tr.receiverSeat].push(tr.card);
+    }
+
     const world = determinizeWorld({
       deckCount: 2,
       seatCount: 4,
       visibleHands,
       remainingCountsBySeat: state.memory.remainingCountsBySeat,
       playedCardIds: state.memory.playedCardIds,
+      pinnedHiddenCardsBySeat,
       passedMaxSingleStrengthBySeat,
       cardSingleStrengthFn: (c) => getGuandanRankStrength(c.rank, state.currentLevel),
       seed,
