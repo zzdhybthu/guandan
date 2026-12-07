@@ -259,28 +259,52 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   // Keep `slots` in strict sync with `state.hands[0]` while 100% preserving manual order & stacks!
   useEffect(() => {
-    const handIds = new Set(state.hands[0].map((c) => c.id));
+    const handMap = new Map(state.hands[0].map((c) => [c.id, c]));
     setSlots((prevSlots) => {
       const seen = new Set<string>();
       const cleaned: HandSlot[] = [];
+      let changed = false;
       for (const sl of prevSlots) {
-        const kept = sl.cardIds.filter((id) => handIds.has(id) && !seen.has(id));
+        const kept = sl.cardIds.filter((id) => handMap.has(id) && !seen.has(id));
+        if (kept.length !== sl.cardIds.length) changed = true;
         if (kept.length > 0) {
           kept.forEach((id) => seen.add(id));
-          cleaned.push({ ...sl, cardIds: kept });
+          cleaned.push(kept.length === sl.cardIds.length ? sl : { ...sl, cardIds: kept });
         }
       }
-      // Append any newly arrived cards (e.g. Dou Dizhu bottom 3, Bashifen bottom 8, Guandan tribute)
-      const newlyAdded: string[] = [];
+      // Smart-insert any newly arrived cards (Guandan tribute/return, Dou Dizhu / Bashifen bottom cards)
+      // into their natural rank-sorted position while preserving existing manual order & vertical stacks!
+      const newlyAddedCards: Card[] = [];
       for (const c of state.hands[0]) {
         if (!seen.has(c.id)) {
-          newlyAdded.push(c.id);
-          cleaned.push({ id: `s-${c.id}`, cardIds: [c.id] });
+          newlyAddedCards.push(c);
         }
       }
-      if (newlyAdded.length >= 2 && state.phase !== 'drawing') {
-        setHighlightCardIds(new Set(newlyAdded));
-        window.setTimeout(() => setHighlightCardIds(new Set()), 4500);
+      if (newlyAddedCards.length === 0) {
+        return changed ? cleaned : prevSlots;
+      }
+      if (newlyAddedCards.length > 0) {
+        if (state.phase === 'drawing') {
+          for (const c of newlyAddedCards) {
+            cleaned.push({ id: `s-${c.id}`, cardIds: [c.id] });
+          }
+        } else {
+          newlyAddedCards.sort((a, b) => getRankOrderKey(state, b) - getRankOrderKey(state, a));
+          for (const c of newlyAddedCards) {
+            const key = getRankOrderKey(state, c);
+            let insertIdx = cleaned.length;
+            for (let i = 0; i < cleaned.length; i++) {
+              const rep = handMap.get(cleaned[i].cardIds[0]);
+              if (rep && key >= getRankOrderKey(state, rep)) {
+                insertIdx = i;
+                break;
+              }
+            }
+            cleaned.splice(insertIdx, 0, { id: `s-${c.id}`, cardIds: [c.id] });
+          }
+          setHighlightCardIds(new Set(newlyAddedCards.map((c) => c.id)));
+          window.setTimeout(() => setHighlightCardIds(new Set()), 4500);
+        }
       }
       return cleaned;
     });
@@ -289,12 +313,12 @@ export const GameTable: React.FC<GameTableProps> = ({
       let changed = false;
       const next = new Set<string>();
       for (const id of prevSel) {
-        if (handIds.has(id)) next.add(id);
+        if (handMap.has(id)) next.add(id);
         else changed = true;
       }
       return changed ? next : prevSel;
     });
-  }, [state.hands, state.phase]);
+  }, [state]);
 
   // Helper: get visual badges for any playing card in current game
   const getCardBadges = useCallback(
