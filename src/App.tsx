@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { GameConfig } from './engine/core/types';
 import { CareerStats, loadCareerStats } from './engine/core/stats';
 import { soundEngine } from './audio/soundEngine';
+import { ViewportProvider, useViewport } from './ui/useViewport';
 import { SakuraPetals } from './ui/components/SakuraPetals';
 import { LobbyScreen } from './ui/components/LobbyScreen';
 import { GameTable } from './ui/components/GameTable';
@@ -20,7 +21,8 @@ const INITIAL_CONFIG: GameConfig = {
   ],
 };
 
-export function App() {
+function AppStage() {
+  const vp = useViewport();
   const [screen, setScreen] = useState<'lobby' | 'table'>('lobby');
   const [config, setConfig] = useState<GameConfig>(INITIAL_CONFIG);
   const [career, setCareer] = useState<CareerStats>(() => loadCareerStats());
@@ -41,56 +43,86 @@ export function App() {
     soundEngine.setBgmEnabled(next);
   };
 
+  const stageStyle: React.CSSProperties = vp.rotated
+    ? {
+        position: 'fixed',
+        top: 0,
+        left: `${vp.rawWidth}px`,
+        width: `${vp.rawHeight}px`,
+        height: `${vp.rawWidth}px`,
+        transform: 'rotate(90deg)',
+        transformOrigin: '0 0',
+      }
+    : {
+        width: '100vw',
+        height: '100dvh',
+        position: 'relative',
+      };
+
   return (
-    <div className="w-screen h-[100dvh] overflow-hidden relative bg-[#0b0f1d] touch-manipulation">
-      <SakuraPetals count={screen === 'lobby' ? 14 : 7} />
+    <div className="w-screen h-[100dvh] overflow-hidden bg-[#0b0f1d]">
+      <div
+        data-rotated-stage={vp.rotated ? 'true' : 'false'}
+        style={stageStyle}
+        className="overflow-hidden bg-[#0b0f1d] touch-manipulation select-none"
+      >
+        <SakuraPetals count={screen === 'lobby' ? 14 : 7} />
 
-      {screen === 'lobby' ? (
-        <LobbyScreen
-          config={config}
-          career={career}
-          onConfigChange={setConfig}
-          onStartGame={() => {
-            soundEngine.playChime();
-            if (bgmOn && !muted) soundEngine.startBgmLoop();
-            setScreen('table');
-          }}
-          onOpenRules={() => setRulesOpen(true)}
-          onOpenGallery={() => setGalleryOpen(true)}
-          muted={muted}
-          onToggleMute={handleToggleMute}
-          bgmOn={bgmOn}
-          onToggleBgm={handleToggleBgm}
+        {screen === 'lobby' ? (
+          <LobbyScreen
+            config={config}
+            career={career}
+            onConfigChange={setConfig}
+            onStartGame={() => {
+              soundEngine.playChime();
+              if (bgmOn && !muted) soundEngine.startBgmLoop();
+              setScreen('table');
+            }}
+            onOpenRules={() => setRulesOpen(true)}
+            onOpenGallery={() => setGalleryOpen(true)}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            bgmOn={bgmOn}
+            onToggleBgm={handleToggleBgm}
+          />
+        ) : (
+          <GameTable
+            config={config}
+            onUpdateConfig={setConfig}
+            onBackToLobby={() => {
+              setCareer(loadCareerStats());
+              setScreen('lobby');
+            }}
+            onOpenRules={() => setRulesOpen(true)}
+            onOpenGallery={() => setGalleryOpen(true)}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            bgmOn={bgmOn}
+            onToggleBgm={handleToggleBgm}
+            onCareerUpdated={() => setCareer(loadCareerStats())}
+          />
+        )}
+
+        <RulesModal
+          open={rulesOpen}
+          defaultTab={config.gameId}
+          onClose={() => setRulesOpen(false)}
         />
-      ) : (
-        <GameTable
-          config={config}
-          onUpdateConfig={setConfig}
-          onBackToLobby={() => {
-            setCareer(loadCareerStats());
-            setScreen('lobby');
-          }}
-          onOpenRules={() => setRulesOpen(true)}
-          onOpenGallery={() => setGalleryOpen(true)}
-          muted={muted}
-          onToggleMute={handleToggleMute}
-          bgmOn={bgmOn}
-          onToggleBgm={handleToggleBgm}
-          onCareerUpdated={() => setCareer(loadCareerStats())}
+
+        <ElementGalleryModal
+          open={galleryOpen}
+          onClose={() => setGalleryOpen(false)}
         />
-      )}
-
-      <RulesModal
-        open={rulesOpen}
-        defaultTab={config.gameId}
-        onClose={() => setRulesOpen(false)}
-      />
-
-      <ElementGalleryModal
-        open={galleryOpen}
-        onClose={() => setGalleryOpen(false)}
-      />
+      </div>
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <ViewportProvider>
+      <AppStage />
+    </ViewportProvider>
   );
 }
 

@@ -48,10 +48,12 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
       <div className="relative flex flex-row items-center select-none">
         {quote && (
           <div
-            className={`absolute z-40 pointer-events-none px-2 py-0.5 rounded-lg salon-glass border-amber-300/50 text-amber-50 text-[10px] font-medium shadow-xl max-w-[155px] w-max leading-snug ${
-              layout === 'right'
-                ? 'right-full mr-1.5 top-1/2 -translate-y-1/2'
-                : 'left-full ml-1.5 top-1/2 -translate-y-1/2'
+            className={`absolute z-40 pointer-events-none px-2 py-0.5 rounded-lg salon-glass border-amber-300/50 text-amber-50 text-[9px] font-medium shadow-xl leading-snug truncate ${
+              layout === 'top'
+                ? 'top-full mt-0.5 left-1/2 -translate-x-1/2 max-w-[165px]'
+                : layout === 'right'
+                  ? 'right-full mr-1 top-1/2 -translate-y-1/2 max-w-[112px]'
+                  : 'left-full ml-1 top-1/2 -translate-y-1/2 max-w-[112px]'
             }`}
           >
             「{quote}」
@@ -128,12 +130,12 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
       {/* Speech Bubble */}
       {quote && (
         <div
-          className={`absolute z-40 pointer-events-none px-2.5 md:px-3 py-1 md:py-1.5 rounded-xl salon-glass border-amber-300/50 text-amber-50 text-[11px] md:text-xs font-medium shadow-xl max-w-[165px] md:max-w-[235px] w-max leading-snug ${
+          className={`absolute z-40 pointer-events-none rounded-xl salon-glass border-amber-300/50 text-amber-50 font-medium shadow-xl max-w-[150px] md:max-w-[235px] w-max leading-snug ${
             layout === 'top'
-              ? 'left-full ml-2 md:ml-3 top-1/2 -translate-y-1/2'
+              ? '-bottom-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 text-[10px] md:bottom-auto md:top-1/2 md:-translate-y-1/2 md:left-full md:translate-x-0 md:ml-3 md:px-3 md:py-1.5 md:text-xs'
               : layout === 'left'
-                ? 'left-full ml-1.5 md:ml-2.5 top-1 md:top-2'
-                : 'right-full mr-1.5 md:mr-2.5 top-1 md:top-2'
+                ? 'left-full ml-1.5 md:ml-2.5 top-1 md:top-2 px-2.5 md:px-3 py-1 md:py-1.5 text-[11px] md:text-xs'
+                : 'right-full mr-1.5 md:mr-2.5 top-1 md:top-2 px-2.5 md:px-3 py-1 md:py-1.5 text-[11px] md:text-xs'
           }`}
         >
           「{quote}」

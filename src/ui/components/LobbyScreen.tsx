@@ -6,12 +6,14 @@ import { CHARACTERS, formatDepthRounds, getDepthTitle, VISION_LABELS } from '../
 import { assetUrl } from '../assetUrl';
 import { SalonEmblem } from './SalonEmblem';
 import { HintConfigControl } from './HintConfigControl';
+import { useViewport } from '../useViewport';
 import {
   BookOpen,
   Brain,
   Eye,
   Music,
   Play,
+  RotateCw,
   Sparkles,
   Trophy,
   Volume2,
@@ -47,6 +49,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   bgmOn,
   onToggleBgm,
 }) => {
+  const vp = useViewport();
   const totalPlayed =
     career.byMode.guandan.played + career.byMode.doudizhu.played + career.byMode.bashifen.played;
   const totalWon =
@@ -68,7 +71,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   };
 
   return (
-    <div className="relative w-full h-full overflow-y-auto md:overflow-hidden flex flex-col justify-between">
+    <div
+      className={`relative w-full h-full ${
+        vp.isCompactHeight || vp.width < 1024 ? 'overflow-y-auto' : 'overflow-hidden'
+      } flex flex-col justify-between`}
+    >
       {/* Alchemical Chemical-Element Observatory Salon Backdrop */}
       <img
         src={assetUrl('assets/bg-salon.jpg')}
@@ -78,26 +85,44 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       <div className="fixed inset-0 bg-gradient-to-b from-[#090e1f]/78 via-[#0c142a]/66 to-[#080c1a]/92 pointer-events-none" />
 
       {/* Top Navigation Bar */}
-      <header className="relative z-20 flex items-center justify-between gap-2 px-4 py-3 md:px-8 md:py-4 shrink-0">
-        <div className="flex items-center gap-2.5 md:gap-3.5 min-w-0">
-          <div className="w-9 h-9 md:w-11 md:h-11 rounded-xl md:rounded-2xl bg-gradient-to-br from-amber-300/90 via-sky-300/80 to-indigo-500 p-[1.5px] shadow-[0_0_24px_rgba(244,198,108,0.4)] shrink-0">
-            <div className="w-full h-full rounded-[11px] md:rounded-[14px] bg-[#0e152b] flex items-center justify-center">
-              <SalonEmblem className="w-5 h-5 md:w-7 md:h-7" />
+      <header
+        className={`relative z-20 flex items-center justify-between shrink-0 ${
+          vp.isCompactHeight
+            ? 'px-3 py-1.5 gap-2'
+            : vp.width < 460
+              ? 'px-2.5 py-2 gap-1.5'
+              : 'px-4 py-3 md:px-8 md:py-4 gap-2'
+        }`}
+      >
+        <div className={`flex items-center min-w-0 shrink-0 ${vp.width < 460 ? 'gap-1.5' : 'gap-2.5 md:gap-3.5'}`}>
+          <div
+            className={`${
+              vp.width < 460 ? 'w-7 h-7 rounded-lg' : 'w-9 h-9 md:w-11 md:h-11 rounded-xl md:rounded-2xl'
+            } bg-gradient-to-br from-amber-300/90 via-sky-300/80 to-indigo-500 p-[1.5px] shadow-[0_0_24px_rgba(244,198,108,0.4)] shrink-0`}
+          >
+            <div className={`w-full h-full ${vp.width < 460 ? 'rounded-[7px]' : 'rounded-[11px] md:rounded-[14px]'} bg-[#0e152b] flex items-center justify-center`}>
+              <SalonEmblem className={vp.width < 460 ? 'w-4 h-4' : 'w-5 h-5 md:w-7 md:h-7'} />
             </div>
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="font-serif-jp font-black text-lg sm:text-xl md:text-2xl tracking-[0.12em] bg-gradient-to-r from-amber-100 via-sky-100 to-amber-200 bg-clip-text text-transparent whitespace-nowrap">
+              <h1
+                className={`font-serif-jp font-black ${
+                  vp.width < 460 ? 'text-[15px] tracking-[0.06em]' : 'text-lg sm:text-xl md:text-2xl tracking-[0.12em]'
+                } bg-gradient-to-r from-amber-100 via-sky-100 to-amber-200 bg-clip-text text-transparent whitespace-nowrap`}
+              >
                 愚者牌庄
               </h1>
-              <span className="hidden sm:inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-widest bg-amber-400/16 border border-amber-300/40 text-amber-200 whitespace-nowrap">
-                THE FOOL&apos;S SALON
-              </span>
+              {vp.width >= 640 && (
+                <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-widest bg-amber-400/16 border border-amber-300/40 text-amber-200 whitespace-nowrap">
+                  THE FOOL&apos;S SALON
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 md:gap-2.5 shrink-0">
+        <div className={`flex items-center shrink-0 ${vp.width < 460 ? 'gap-1' : 'gap-1.5 md:gap-2.5'}`}>
           {/* Player Profile & Career Record */}
           <div className="hidden xl:flex items-center gap-2.5 px-3 py-1 rounded-2xl salon-glass border-amber-300/35">
             <img
@@ -119,51 +144,74 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </div>
           </div>
 
+          {vp.isMobileDevice && (
+            <button
+              type="button"
+              onClick={vp.toggleOrientation}
+              aria-label={vp.isLandscape ? '切换竖屏' : '切换横屏'}
+              title={vp.isLandscape ? '切换为竖屏布局' : '切换为横屏布局（推荐）'}
+              className={`flex items-center gap-1 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-300/55 text-sky-100 font-bold transition cursor-pointer whitespace-nowrap ${
+                vp.width < 460 ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-xs'
+              }`}
+            >
+              <RotateCw className={vp.width < 460 ? 'w-3 h-3 text-sky-300' : 'w-3.5 h-3.5 text-sky-300'} />
+              <span>{vp.isLandscape ? '竖屏' : '横屏'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenGallery}
-            className="flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 rounded-xl salon-glass hover:border-pink-300/60 text-pink-100 text-xs font-bold transition cursor-pointer whitespace-nowrap"
+            className={`flex items-center gap-1 rounded-xl salon-glass hover:border-pink-300/60 text-pink-100 font-bold transition cursor-pointer whitespace-nowrap ${
+              vp.width < 460 ? 'px-1.5 py-1 text-[11px]' : 'px-2.5 md:px-3.5 py-1.5 text-xs'
+            }`}
           >
-            <Sparkles className="w-3.5 h-3.5 text-pink-300" />
-            <span className="hidden sm:inline">元素图鉴 (H~Si)</span>
-            <span className="sm:hidden">图鉴</span>
+            <Sparkles className={vp.width < 460 ? 'w-3 h-3 text-pink-300' : 'w-3.5 h-3.5 text-pink-300'} />
+            <span>{vp.width >= 640 ? '元素图鉴 (H~Si)' : '图鉴'}</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenRules}
-            className="flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 rounded-xl salon-glass hover:border-amber-300/60 text-amber-100 text-xs font-bold transition cursor-pointer whitespace-nowrap"
+            className={`flex items-center gap-1 rounded-xl salon-glass hover:border-amber-300/60 text-amber-100 font-bold transition cursor-pointer whitespace-nowrap ${
+              vp.width < 460 ? 'px-1.5 py-1 text-[11px]' : 'px-2.5 md:px-3.5 py-1.5 text-xs'
+            }`}
           >
-            <BookOpen className="w-3.5 h-3.5 text-amber-300" />
-            <span className="hidden sm:inline">规则与操作</span>
-            <span className="sm:hidden">规则</span>
+            <BookOpen className={vp.width < 460 ? 'w-3 h-3 text-amber-300' : 'w-3.5 h-3.5 text-amber-300'} />
+            <span>{vp.width >= 640 ? '规则与操作' : '规则'}</span>
           </button>
 
           <button
             type="button"
             onClick={onToggleBgm}
             title={bgmOn ? '关闭背景音乐' : '开启牌庄背景音乐'}
-            className={`flex items-center gap-1 px-2 md:px-2.5 py-1.5 rounded-xl salon-glass text-xs font-semibold transition cursor-pointer ${
+            className={`flex items-center gap-1 rounded-xl salon-glass text-xs font-semibold transition cursor-pointer ${
+              vp.width < 460 ? 'p-1.5' : 'px-2 md:px-2.5 py-1.5'
+            } ${
               bgmOn ? 'border-sky-300/60 text-sky-200' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             <Music className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">背景乐</span>
+            {vp.width >= 768 && <span>背景乐</span>}
           </button>
 
           <button
             type="button"
             onClick={onToggleMute}
             title={muted ? '开启音效' : '静音'}
-            className="p-2 rounded-xl salon-glass hover:border-amber-300/60 text-amber-200 transition cursor-pointer"
+            className={`${vp.width < 460 ? 'p-1.5' : 'p-2'} rounded-xl salon-glass hover:border-amber-300/60 text-amber-200 transition cursor-pointer`}
           >
-            {muted ? <VolumeX className="w-4 h-4 text-slate-400" /> : <Volume2 className="w-4 h-4" />}
+            {muted ? <VolumeX className={vp.width < 460 ? 'w-3.5 h-3.5 text-slate-400' : 'w-4 h-4 text-slate-400'} /> : <Volume2 className={vp.width < 460 ? 'w-3.5 h-3.5' : 'w-4 h-4'} />}
           </button>
         </div>
       </header>
 
       {/* Center Content Container */}
-      <main className="relative z-20 flex-1 flex flex-col justify-start md:justify-center max-w-[1260px] w-full mx-auto px-4 md:px-8 py-2 pb-6 md:pb-2 gap-4 md:gap-5">
+      <main
+        className={`relative z-20 flex-1 flex flex-col max-w-[1260px] w-full mx-auto px-4 md:px-8 py-2 gap-4 md:gap-5 ${
+          vp.isCompactHeight || vp.width < 1024 ? 'justify-start pb-6' : 'justify-center pb-2'
+        }`}
+      >
         {/* Step 1: Game Mode Selector */}
         <section>
           <div className="flex items-center justify-between mb-2">
@@ -173,7 +221,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 md:gap-4">
+          <div className={`grid gap-2.5 md:gap-4 ${vp.width >= 640 ? 'grid-cols-3' : 'grid-cols-1'}`}>
             {GAME_LIST.map((plugin) => {
               const active = config.gameId === plugin.id;
               return (
@@ -237,7 +285,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 md:gap-4">
+          <div className={`grid gap-3 md:gap-4 ${vp.width >= 780 ? 'grid-cols-3' : 'grid-cols-1'}`}>
             {config.aiConfigs.map((ai) => {
               const char = CHARACTERS[ai.characterId];
               const seatRole =
@@ -294,17 +342,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
                   {/* Depth N Slider (1..120 steps) + Quick Chips */}
                   <div className="space-y-1.5 pt-1 border-t border-white/10">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="flex items-center gap-1.5 text-slate-200 font-semibold">
-                        <Brain className="w-3.5 h-3.5 text-amber-300" />
-                        推演步数 N
+                    <div className="flex items-center justify-between gap-1 text-xs">
+                      <span className="flex items-center gap-1 text-slate-200 font-semibold whitespace-nowrap">
+                        <Brain className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        {vp.width >= 780 && vp.width < 1024 ? '步数 N' : '推演步数 N'}
                       </span>
-                      <span className="font-black text-amber-300 flex items-center gap-1.5">
-                        N = {ai.depthN} 步
-                        <span className="text-[10px] font-semibold text-sky-200/85">
-                          ({formatDepthRounds(ai.depthN, 4)})
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-amber-400/15 text-[10px] text-amber-200 font-bold">
+                      <span className="font-black text-amber-300 flex items-center gap-1 whitespace-nowrap">
+                        <span>N={ai.depthN}步</span>
+                        {!(vp.width >= 780 && vp.width < 1024) && (
+                          <span className="text-[10px] font-semibold text-sky-200/85">
+                            ({formatDepthRounds(ai.depthN, 4)})
+                          </span>
+                        )}
+                        <span className="px-1.5 py-0.5 rounded bg-amber-400/15 text-[10px] text-amber-200 font-bold whitespace-nowrap">
                           {getDepthTitle(ai.depthN)}
                         </span>
                       </span>
@@ -319,19 +369,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       onChange={(e) => updateAI(ai.seatIndex, { depthN: Number(e.target.value) })}
                       className="w-full accent-amber-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
                     />
-                    <div className="flex items-center justify-between gap-1 text-[10px]">
+                    <div className="grid grid-cols-6 gap-1 text-[10px]">
                       {QUICK_DEPTHS.map((presetN) => (
                         <button
                           key={presetN}
                           type="button"
                           onClick={() => updateAI(ai.seatIndex, { depthN: presetN })}
-                          className={`px-1.5 py-0.5 rounded border transition cursor-pointer ${
+                          className={`py-0.5 rounded border transition cursor-pointer whitespace-nowrap text-center ${
                             ai.depthN === presetN
                               ? 'bg-amber-400/25 border-amber-300/60 text-amber-100 font-bold'
                               : 'bg-slate-900/50 border-white/10 text-slate-400 hover:text-slate-200'
                           }`}
                         >
-                          {presetN}步
+                          {vp.width >= 780 && vp.width < 1024 ? `${presetN}` : `${presetN}步`}
                         </button>
                       ))}
                     </div>

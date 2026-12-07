@@ -74,12 +74,18 @@ interface HandDockProps {
 
   /** Special phase action buttons (Bidding / Burying / Tribute) */
   specialActionBar?: React.ReactNode;
+  /** Optional extra control placed inside the compact bottom toolbar (e.g. mobile landscape quick-emote) */
+  compactToolbarLeft?: React.ReactNode;
 }
 
 interface InternalDrag {
   sourceSlotIndex: number;
+  sourceCardId: string;
+  initiallySelected: boolean;
+  pointerType: string;
   draggedCardIds: string[];
   draggedCards: Card[];
+  /** Stage coordinates (rotation-aware) */
   startX: number;
   startY: number;
   currentX: number;
@@ -121,6 +127,7 @@ export const HandDock: React.FC<HandDockProps> = ({
   onSortByRank,
   onSortBySuit,
   specialActionBar,
+  compactToolbarLeft,
 }) => {
   const dockRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
@@ -134,6 +141,8 @@ export const HandDock: React.FC<HandDockProps> = ({
   const [swipeSelecting, setSwipeSelecting] = useState<{ mode: 'select' | 'deselect'; visited: Set<string> } | null>(
     null,
   );
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
   const suppressClickRef = useRef(false);
 
   // Clamp focus cursor cleanly whenever hand size changes
@@ -147,13 +156,13 @@ export const HandDock: React.FC<HandDockProps> = ({
 
   // Responsive card geometry:
   // - Desktop (>=768px & tall): generous 106x152px ('md'), single row
-  // - Mobile landscape (short height): compact 72x104px ('sm'), single row fitting viewport width
-  // - Mobile portrait (<640px): compact 72x104px ('sm'), automatic 2-row layout when >12 slots!
+  // - Mobile landscape (height < 540px): crisp 62x90px ('ms'), single row leaving generous felt!
+  // - Mobile portrait (<640px wide): crisp 72x104px ('sm'), automatic 2-row layout when >12 slots!
   const vp = useViewport();
   const useCompactCard = vp.isMobile || vp.isCompactHeight;
-  const cardSize: 'sm' | 'md' = useCompactCard ? 'sm' : 'md';
-  const cardWidth = useCompactCard ? 72 : 106;
-  const cardHeight = useCompactCard ? 104 : 152;
+  const cardSize: 'ms' | 'sm' | 'md' = vp.isCompactHeight ? 'ms' : vp.isMobile ? 'sm' : 'md';
+  const cardWidth = cardSize === 'ms' ? 62 : cardSize === 'sm' ? 72 : 106;
+  const cardHeight = cardSize === 'ms' ? 90 : cardSize === 'sm' ? 104 : 152;
   const useTwoRows = vp.isPortraitPhone && slots.length > 12;
   const row0Count = useTwoRows ? Math.ceil(slots.length / 2) : slots.length;
   const row1Count = useTwoRows ? slots.length - row0Count : 0;
@@ -169,34 +178,48 @@ export const HandDock: React.FC<HandDockProps> = ({
       if (n <= 28) return 37;
       return 33;
     }
-    const availW = Math.max(240, vp.width - 24);
+    const availW = Math.max(240, vp.width - 20);
     if (maxRowSlots <= 1) return cardWidth;
     const rawStep = Math.floor((availW - cardWidth) / (maxRowSlots - 1));
-    return Math.max(17, Math.min(48, rawStep));
+    return Math.max(16, Math.min(48, rawStep));
   }, [useCompactCard, slots.length, vp.width, maxRowSlots, cardWidth]);
 
   const row0Width = row0Count > 0 ? (row0Count - 1) * slotStepPx + cardWidth : cardWidth;
   const row1Width = row1Count > 0 ? (row1Count - 1) * slotStepPx + cardWidth : 0;
   const totalRailWidth = Math.max(row0Width, row1Width);
-  const railHeightPx = useTwoRows ? cardHeight + 66 : vp.isCompactHeight ? cardHeight + 2 : cardHeight + 6;
+  const railHeightPx = useTwoRows ? cardHeight + 64 : vp.isCompactHeight ? cardHeight + 2 : cardHeight + 6;
 
-  const computeInsertIndexFromClientX = useCallback(
-    (clientX: number): number => {
+  /** Rotation-aware & 2-row-aware insertion index calculation from viewport client coordinates */
+  const computeInsertIndexFromClient = useCallback(
+    (clientX: number, clientY: number): number => {
       const rail = railRef.current;
       if (!rail || slots.length === 0) return 0;
-      const rect = rail.getBoundingClientRect();
-      const relX = clientX - rect.left;
+      const pt = vp.toStagePoint(clientX, clientY);
+      const rect = vp.rectToStage(rail.getBoundingClientRect());
+      const relX = pt.x - rect.left;
+      const relY = pt.y - rect.top;
+      if (useTwoRows) {
+        const isTopRow = relY < rect.height - cardHeight + 24;
+        if (isTopRow) {
+          const offset = Math.round((totalRailWidth - row0Width) / 2);
+          const idx = Math.round((relX - offset) / slotStepPx);
+          return Math.max(0, Math.min(row0Count, idx));
+        }
+        const offset = Math.round((totalRailWidth - row1Width) / 2);
+        const idx = Math.round((relX - offset) / slotStepPx);
+        return row0Count + Math.max(0, Math.min(row1Count, idx));
+      }
       const idx = Math.round(relX / slotStepPx);
       return Math.max(0, Math.min(slots.length, idx));
     },
-    [slots.length, slotStepPx],
+    [slots.length, slotStepPx, vp, useTwoRows, cardHeight, totalRailWidth, row0Width, row1Width, row0Count, row1Count],
   );
 
   useEffect(() => {
     if (!externalDraggingDraw) return;
-    const idx = computeInsertIndexFromClientX(externalDraggingDraw.x);
+    const idx = computeInsertIndexFromClient(externalDraggingDraw.x, externalDraggingDraw.y);
     onInsertCursorChange(idx);
-  }, [externalDraggingDraw, computeInsertIndexFromClientX, onInsertCursorChange]);
+  }, [externalDraggingDraw, computeInsertIndexFromClient, onInsertCursorChange]);
 
   const toggleCardSelection = useCallback(
     (cardId: string) => {
@@ -309,30 +332,62 @@ export const HandDock: React.FC<HandDockProps> = ({
     [slots, focusedSlotIdx, onSlotsChange],
   );
 
-  // Global pointer drag-and-drop listeners
+  // Global pointer drag-and-drop & mobile horizontal swipe-select disambiguation
   useEffect(() => {
     if (!drag) return;
 
     const handleMove = (e: PointerEvent) => {
-      const dx = e.clientX - drag.startX;
-      const dy = e.clientY - drag.startY;
-      const movedEnough = drag.active || Math.hypot(dx, dy) >= 8;
+      const pt = vp.toStagePoint(e.clientX, e.clientY);
+      const dx = pt.x - drag.startX;
+      const dy = pt.y - drag.startY;
+      const dist = Math.hypot(dx, dy);
 
-      const dockRect = dockRef.current?.getBoundingClientRect();
+      // On touch/pen: horizontal swipe across cards triggers native 欢乐斗地主 multi-card slide-to-select!
+      if (!drag.active && drag.pointerType !== 'mouse' && dist >= 10) {
+        if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
+          const mode: 'select' | 'deselect' = drag.initiallySelected ? 'deselect' : 'select';
+          const next = new Set(selectedIdsRef.current);
+          if (mode === 'select') next.add(drag.sourceCardId);
+          else next.delete(drag.sourceCardId);
+          // Also check card currently under finger
+          const underEl = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-card-id]');
+          const underId = underEl?.getAttribute('data-card-id');
+          const visited = new Set([drag.sourceCardId]);
+          if (underId && !visited.has(underId)) {
+            visited.add(underId);
+            if (mode === 'select') next.add(underId);
+            else next.delete(underId);
+          }
+          selectedIdsRef.current = next;
+          onSelectedIdsChange(next);
+          soundEngine.playSelect(mode === 'select');
+          suppressClickRef.current = true;
+          setDrag(null);
+          setSwipeSelecting({ mode, visited });
+          return;
+        }
+        // On touch, only start drag if pulling upward (drag-to-play); ignore downward accidental drift
+        if (dy > 0) return;
+      }
+
+      const movedEnough = drag.active || dist >= (drag.pointerType === 'mouse' ? 8 : 16);
+
+      const rawDockRect = dockRef.current?.getBoundingClientRect();
+      const dockRect = rawDockRect ? vp.rectToStage(rawDockRect) : undefined;
       const isOverTable =
         phase === 'playing' &&
         isHumanTurn &&
         dockRect !== undefined &&
-        e.clientY < dockRect.top - 22;
+        pt.y < dockRect.top - 16;
 
-      const targetIdx = computeInsertIndexFromClientX(e.clientX);
+      const targetIdx = computeInsertIndexFromClient(e.clientX, e.clientY);
 
       setDrag((prev) =>
         prev
           ? {
               ...prev,
-              currentX: e.clientX,
-              currentY: e.clientY,
+              currentX: pt.x,
+              currentY: pt.y,
               active: movedEnough,
               overPlayZone: movedEnough && isOverTable,
               targetSlotIndex: targetIdx,
@@ -349,7 +404,7 @@ export const HandDock: React.FC<HandDockProps> = ({
         suppressClickRef.current = true;
         window.setTimeout(() => {
           suppressClickRef.current = false;
-        }, 60);
+        }, 80);
 
         if (current.overPlayZone && phase === 'playing' && isHumanTurn) {
           if (onPlayDirectCards && onPlayDirectCards(current.draggedCards)) {
@@ -357,6 +412,11 @@ export const HandDock: React.FC<HandDockProps> = ({
           }
           onSelectedIdsChange(new Set(current.draggedCardIds));
           soundEngine.playSelect(true);
+          return null;
+        }
+
+        // On touch, if released inside HandDock without reaching felt, cancel cleanly without scrambling hand
+        if (current.pointerType !== 'mouse') {
           return null;
         }
 
@@ -400,27 +460,57 @@ export const HandDock: React.FC<HandDockProps> = ({
 
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
     return () => {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
     };
   }, [
     drag,
     slots,
     phase,
     isHumanTurn,
-    computeInsertIndexFromClientX,
+    vp,
+    computeInsertIndexFromClient,
     onSlotsChange,
     onSelectedIdsChange,
     onPlayDirectCards,
   ]);
 
+  // Global touch & Shift+mouse swipe-to-select tracker (uses elementFromPoint so touch works across sibling cards!)
   useEffect(() => {
     if (!swipeSelecting) return;
-    const stop = () => setSwipeSelecting(null);
+
+    const handleSwipeMove = (e: PointerEvent) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-card-id]');
+      const cardId = el?.getAttribute('data-card-id');
+      if (!cardId || swipeSelecting.visited.has(cardId)) return;
+      swipeSelecting.visited.add(cardId);
+      const next = new Set(selectedIdsRef.current);
+      if (swipeSelecting.mode === 'select') next.add(cardId);
+      else next.delete(cardId);
+      selectedIdsRef.current = next;
+      onSelectedIdsChange(next);
+      soundEngine.playSelect(swipeSelecting.mode === 'select');
+    };
+
+    const stop = () => {
+      setSwipeSelecting(null);
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 80);
+    };
+
+    window.addEventListener('pointermove', handleSwipeMove);
     window.addEventListener('pointerup', stop);
-    return () => window.removeEventListener('pointerup', stop);
-  }, [swipeSelecting]);
+    window.addEventListener('pointercancel', stop);
+    return () => {
+      window.removeEventListener('pointermove', handleSwipeMove);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    };
+  }, [swipeSelecting, onSelectedIdsChange]);
 
   // ===== COMPLETE VIM-STYLE KEYBOARD ENGINE (H J K L + Ergonomic Card Hotkeys) =====
   useEffect(() => {
@@ -641,28 +731,32 @@ export const HandDock: React.FC<HandDockProps> = ({
 
       {/* Action Bar Row */}
       <div
-        className={`flex flex-wrap items-center justify-center ${
-          vp.isCompactHeight ? 'gap-1.5 mb-0.5 min-h-[28px]' : 'gap-2.5 mb-1.5 min-h-[38px]'
+        className={`flex items-center justify-center max-w-full px-2 ${
+          vp.isCompactHeight
+            ? 'flex-nowrap overflow-x-auto gap-1.5 mb-0.5 min-h-[28px]'
+            : 'flex-wrap gap-1.5 md:gap-2.5 mb-1.5 min-h-[36px] md:min-h-[38px]'
         }`}
       >
         {selectionStatusText && (
           <div
-            className={`px-3.5 py-1 rounded-full border text-xs font-bold tracking-wide flex items-center gap-1.5 transition-all ${statusToneClasses[selectionStatusTone]}`}
+            className={`${
+              vp.isCompactHeight ? 'px-2.5 py-0.5 text-[11px]' : 'px-3 py-1 text-xs'
+            } rounded-full border font-bold tracking-wide flex items-center gap-1 transition-all whitespace-nowrap shrink-0 ${statusToneClasses[selectionStatusTone]}`}
           >
-            <Sparkles className="w-3.5 h-3.5 opacity-90" />
+            <Sparkles className="w-3 h-3 opacity-90 shrink-0" />
             <span>{selectionStatusText}</span>
           </div>
         )}
 
         {interpretationOptions.length > 1 && onSelectInterpretationKey && (
-          <div className="flex items-center gap-1 px-2 py-1 rounded-full salon-glass border-amber-300/45">
-            <span className="text-[11px] text-amber-300 font-semibold px-1">配牌指定 (M)：</span>
+          <div className="flex items-center gap-1 px-2 py-0.5 md:py-1 rounded-full salon-glass border-amber-300/45 shrink-0">
+            <span className="text-[10px] md:text-[11px] text-amber-300 font-semibold px-1 whitespace-nowrap">配牌指定：</span>
             {interpretationOptions.map((opt) => (
               <button
                 key={opt.key}
                 type="button"
                 onClick={() => onSelectInterpretationKey(opt.key)}
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                className={`px-2 py-0.5 rounded-full text-[10px] md:text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
                   selectedInterpretationKey === opt.key
                     ? 'bg-amber-400 text-slate-950 shadow'
                     : opt.canBeat
@@ -679,15 +773,17 @@ export const HandDock: React.FC<HandDockProps> = ({
         {specialActionBar}
 
         {phase === 'playing' && isHumanTurn && (
-          <div className="flex items-center justify-center flex-wrap gap-1.5 md:gap-2.5">
+          <div className={`flex items-center justify-center ${vp.isCompactHeight ? 'flex-nowrap gap-1.5 shrink-0' : 'flex-wrap gap-1.5 md:gap-2.5'}`}>
             {canPass && (
               <button
                 type="button"
                 onClick={onPass}
-                className="flex items-center gap-1 md:gap-1.5 px-3 md:px-5 py-1.5 rounded-xl bg-slate-800/85 hover:bg-slate-700/90 border border-slate-400/35 text-slate-100 text-xs md:text-sm font-bold shadow-lg active:scale-95 transition cursor-pointer whitespace-nowrap"
+                className={`flex items-center gap-1 md:gap-1.5 ${
+                  vp.isCompactHeight ? 'px-2.5 py-1 text-[11px]' : 'px-3 md:px-5 py-1.5 text-xs md:text-sm'
+                } rounded-xl bg-slate-800/85 hover:bg-slate-700/90 border border-slate-400/35 text-slate-100 font-bold shadow-lg active:scale-95 transition cursor-pointer whitespace-nowrap`}
               >
                 <SkipForward className="w-3.5 h-3.5 md:w-4 md:h-4" />
-                不出<span className="hidden md:inline"> (P)</span>
+                不出<span className="hidden lg:inline"> (P)</span>
               </button>
             )}
 
@@ -697,7 +793,9 @@ export const HandDock: React.FC<HandDockProps> = ({
                 type="button"
                 disabled={hintLoading}
                 onClick={onHint}
-                className="flex items-center gap-1 md:gap-1.5 pl-3 md:pl-4 pr-2.5 md:pr-3 py-1.5 rounded-l-xl bg-indigo-900/80 hover:bg-indigo-800/90 border border-indigo-300/40 border-r-0 text-indigo-100 text-xs md:text-sm font-bold shadow-lg active:scale-95 transition cursor-pointer disabled:opacity-75 whitespace-nowrap"
+                className={`flex items-center gap-1 md:gap-1.5 ${
+                  vp.isCompactHeight ? 'pl-2.5 pr-2 py-1 text-[11px]' : 'pl-3 md:pl-4 pr-2.5 md:pr-3 py-1.5 text-xs md:text-sm'
+                } rounded-l-xl bg-indigo-900/80 hover:bg-indigo-800/90 border border-indigo-300/40 border-r-0 text-indigo-100 font-bold shadow-lg active:scale-95 transition cursor-pointer disabled:opacity-75 whitespace-nowrap`}
               >
                 {hintLoading ? (
                   <Loader2 className="w-3.5 h-3.5 md:w-4 md:h-4 text-amber-300 animate-spin" />
@@ -705,14 +803,16 @@ export const HandDock: React.FC<HandDockProps> = ({
                   <Lightbulb className="w-3.5 h-3.5 md:w-4 md:h-4 text-amber-300" />
                 )}
                 {hintLoading ? '推演中…' : '提示'}
-                <span className="hidden md:inline">{hintLoading ? '' : ' (T)'}</span>
+                <span className="hidden lg:inline">{hintLoading ? '' : ' (T)'}</span>
               </button>
               <button
                 type="button"
                 aria-label="调整提示推演强度"
                 title={`提示推演强度：N=${hintConfig.depthN} 步 · ${VISION_LABELS[hintConfig.vision].short}`}
                 onClick={() => setHintSettingsOpen((v) => !v)}
-                className={`flex items-center gap-1 px-2 md:px-2.5 py-1.5 rounded-r-xl border text-[11px] md:text-xs font-black shadow-lg transition cursor-pointer whitespace-nowrap ${
+                className={`flex items-center gap-1 ${
+                  vp.isCompactHeight ? 'px-1.5 py-1 text-[10px]' : 'px-2 md:px-2.5 py-1.5 text-[11px] md:text-xs'
+                } rounded-r-xl border font-black shadow-lg transition cursor-pointer whitespace-nowrap ${
                   hintSettingsOpen
                     ? 'bg-amber-400/28 border-amber-300 text-amber-100'
                     : 'bg-indigo-950/90 hover:bg-indigo-800/90 border-indigo-300/40 text-amber-200/90'
@@ -725,7 +825,7 @@ export const HandDock: React.FC<HandDockProps> = ({
               {hintSettingsOpen && onUpdateHintConfig && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="fixed md:absolute left-1/2 -translate-x-1/2 bottom-24 md:bottom-full md:mb-2.5 w-[min(300px,calc(100vw-24px))] rounded-2xl salon-glass border-amber-300/55 p-4 shadow-2xl space-y-3 z-50 text-left"
+                  className="fixed left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 lg:top-auto lg:translate-y-0 lg:absolute lg:bottom-full lg:mb-2.5 w-[min(300px,calc(100%-24px))] rounded-2xl salon-glass border-amber-300/55 p-3.5 md:p-4 shadow-2xl space-y-2.5 z-[80] text-left"
                 >
                   <div className="flex items-center justify-between text-xs">
                     <span className="flex items-center gap-1.5 font-bold text-amber-100">
@@ -791,7 +891,7 @@ export const HandDock: React.FC<HandDockProps> = ({
             </div>
 
             {hintSuggestion && (
-              <div className="px-3 py-1 rounded-full bg-indigo-950/85 border border-indigo-300/40 text-amber-200 text-xs font-bold shadow">
+              <div className={`${vp.isCompactHeight ? 'px-2 py-0.5 text-[10px]' : 'px-3 py-1 text-xs'} rounded-full bg-indigo-950/85 border border-indigo-300/40 text-amber-200 font-bold shadow whitespace-nowrap`}>
                 {hintSuggestion}
               </div>
             )}
@@ -800,24 +900,26 @@ export const HandDock: React.FC<HandDockProps> = ({
               type="button"
               disabled={!canPlaySelected}
               onClick={onPlaySelected}
-              className={`flex items-center gap-1 md:gap-1.5 px-5 md:px-7 py-1.5 rounded-xl text-xs md:text-sm font-black tracking-wider shadow-xl transition whitespace-nowrap ${
+              className={`flex items-center gap-1 md:gap-1.5 ${
+                vp.isCompactHeight ? 'px-3.5 py-1 text-[11px]' : 'px-5 md:px-7 py-1.5 text-xs md:text-sm'
+              } rounded-xl font-black tracking-wider shadow-xl transition whitespace-nowrap ${
                 canPlaySelected
                   ? 'bg-gradient-to-r from-amber-400 via-amber-500 to-rose-500 hover:brightness-110 text-[#180d05] border border-amber-200/80 active:scale-95 cursor-pointer shadow-[0_6px_24px_rgba(245,158,11,0.45)]'
                   : 'bg-slate-800/55 border border-white/10 text-slate-500 cursor-not-allowed'
               }`}
             >
               <Send className="w-3.5 h-3.5 md:w-4 md:h-4" />
-              出牌<span className="hidden md:inline"> (Enter)</span>
+              出牌<span className="hidden lg:inline"> (Enter)</span>
             </button>
           </div>
         )}
       </div>
 
-      {/* Main Interactive Card Rail (106x152px desktop · 72x104px adaptive 1/2-row mobile!) */}
+      {/* Main Interactive Card Rail (106x152px desktop · 62x90px mobile landscape · 72x104px 2-row portrait!) */}
       <div
         onPointerMove={(e) => {
           if (pendingDraw && !drag) {
-            onInsertCursorChange(computeInsertIndexFromClientX(e.clientX));
+            onInsertCursorChange(computeInsertIndexFromClient(e.clientX, e.clientY));
           }
         }}
         onPointerLeave={() => {
@@ -826,18 +928,18 @@ export const HandDock: React.FC<HandDockProps> = ({
         onClick={(e) => {
           if (pendingDraw && !drag?.active) {
             e.stopPropagation();
-            const idx = computeInsertIndexFromClientX(e.clientX);
+            const idx = computeInsertIndexFromClient(e.clientX, e.clientY);
             onInsertPendingAtSlot(idx);
           }
         }}
-        className={`relative flex items-end justify-center w-full px-2 md:px-6 ${
-          vp.isCompactHeight ? 'pt-2 pb-0' : useCompactCard ? 'pt-4 pb-1' : 'pt-8 pb-1 min-h-[192px]'
+        className={`relative flex items-end justify-center w-full px-2 md:px-6 touch-none ${
+          vp.isCompactHeight ? 'pt-3 pb-0' : useCompactCard ? 'pt-5 pb-1' : 'pt-8 pb-1 min-h-[192px]'
         } ${isWaitingManualPlacement ? 'cursor-copy' : ''}`}
       >
         {slots.length === 0 ? (
           <div
-            className={`w-[min(360px,calc(100vw-32px))] ${
-              useCompactCard ? 'h-[108px]' : 'h-[152px]'
+            className={`w-[min(360px,calc(100%-24px))] ${
+              vp.isCompactHeight ? 'h-[86px]' : useCompactCard ? 'h-[108px]' : 'h-[152px]'
             } rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-1.5 transition px-4 text-center ${
               isWaitingManualPlacement
                 ? 'border-amber-300/85 bg-amber-400/15 text-amber-100 shadow-[0_0_24px_rgba(244,198,108,0.28)]'
@@ -855,22 +957,31 @@ export const HandDock: React.FC<HandDockProps> = ({
             className="relative flex items-end touch-none"
           >
             {/* Glowing insertion guide line (during manual draw placement OR drag-reordering) */}
-            {(isWaitingManualPlacement || (drag?.active && !drag.overPlayZone)) && (
-              <div
-                style={{
-                  left: `${
-                    (drag?.active ? drag.targetSlotIndex : Math.max(0, Math.min(slots.length, insertCursorIdx))) *
-                      slotStepPx -
-                    2
-                  }px`,
-                }}
-                className="absolute -top-6 bottom-0 w-1.5 rounded-full bg-gradient-to-b from-amber-200 via-amber-400 to-rose-400 shadow-[0_0_16px_rgba(251,191,36,0.95)] z-50 pointer-events-none transition-[left] duration-100"
-              >
-                <div className="absolute -top-5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-amber-400 text-[#1a1004] text-[10px] font-black whitespace-nowrap shadow">
-                  {drag?.active ? '移至此' : '插入此处'}
+            {(isWaitingManualPlacement || (drag?.active && !drag.overPlayZone)) && (() => {
+              const targetIdx = drag?.active
+                ? drag.targetSlotIndex
+                : Math.max(0, Math.min(slots.length, insertCursorIdx));
+              const guideRow = useTwoRows && targetIdx > row0Count ? 1 : 0;
+              const guideCol = guideRow === 1 ? targetIdx - row0Count : targetIdx;
+              const guideRowWidth = guideRow === 1 ? row1Width : row0Width;
+              const guideOffset = Math.round((totalRailWidth - guideRowWidth) / 2);
+              const guideLeft = guideOffset + guideCol * slotStepPx - 2;
+              const guideBottom = useTwoRows && guideRow === 0 ? 62 : 0;
+              return (
+                <div
+                  style={{
+                    left: `${guideLeft}px`,
+                    bottom: `${guideBottom}px`,
+                    height: `${cardHeight + 14}px`,
+                  }}
+                  className="absolute w-1.5 rounded-full bg-gradient-to-b from-amber-200 via-amber-400 to-rose-400 shadow-[0_0_16px_rgba(251,191,36,0.95)] z-50 pointer-events-none transition-[left,bottom] duration-100"
+                >
+                  <div className="absolute -top-5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-amber-400 text-[#1a1004] text-[10px] font-black whitespace-nowrap shadow">
+                    {drag?.active ? '移至此' : '插入此处'}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {slots.map((slot, slotIdx) => {
               const isStack = slot.cardIds.length > 1;
@@ -983,14 +1094,18 @@ export const HandDock: React.FC<HandDockProps> = ({
                         const draggedCards = draggedIds
                           .map((id) => cardById.get(id))
                           .filter((c): c is Card => Boolean(c));
+                        const pt = vp.toStagePoint(e.clientX, e.clientY);
                         setDrag({
                           sourceSlotIndex: slotIdx,
+                          sourceCardId: card.id,
+                          initiallySelected: isSelected,
+                          pointerType: e.pointerType,
                           draggedCardIds: draggedIds,
                           draggedCards,
-                          startX: e.clientX,
-                          startY: e.clientY,
-                          currentX: e.clientX,
-                          currentY: e.clientY,
+                          startX: pt.x,
+                          startY: pt.y,
+                          currentX: pt.x,
+                          currentY: pt.y,
                           active: false,
                           overPlayZone: false,
                           targetSlotIndex: slotIdx,
@@ -1046,14 +1161,18 @@ export const HandDock: React.FC<HandDockProps> = ({
                       if (e.button !== 0 || pendingDraw) return;
                       e.stopPropagation();
                       setFocusedSlotIdx(slotIdx);
+                      const pt = vp.toStagePoint(e.clientX, e.clientY);
                       setDrag({
                         sourceSlotIndex: slotIdx,
+                        sourceCardId: slot.cardIds[0],
+                        initiallySelected: allStackSelected,
+                        pointerType: e.pointerType,
                         draggedCardIds: slot.cardIds.slice(),
                         draggedCards: stackCards,
-                        startX: e.clientX,
-                        startY: e.clientY,
-                        currentX: e.clientX,
-                        currentY: e.clientY,
+                        startX: pt.x,
+                        startY: pt.y,
+                        currentX: pt.x,
+                        currentY: pt.y,
                         active: false,
                         overPlayZone: false,
                         targetSlotIndex: slotIdx,
@@ -1102,14 +1221,18 @@ export const HandDock: React.FC<HandDockProps> = ({
                             if (e.button !== 0 || pendingDraw) return;
                             e.stopPropagation();
                             setFocusedSlotIdx(slotIdx);
+                            const pt = vp.toStagePoint(e.clientX, e.clientY);
                             setDrag({
                               sourceSlotIndex: slotIdx,
+                              sourceCardId: card.id,
+                              initiallySelected: isSel,
+                              pointerType: e.pointerType,
                               draggedCardIds: slot.cardIds.slice(),
                               draggedCards: stackCards,
-                              startX: e.clientX,
-                              startY: e.clientY,
-                              currentX: e.clientX,
-                              currentY: e.clientY,
+                              startX: pt.x,
+                              startY: pt.y,
+                              currentX: pt.x,
+                              currentY: pt.y,
                               active: false,
                               overPlayZone: false,
                               targetSlotIndex: slotIdx,
@@ -1137,8 +1260,9 @@ export const HandDock: React.FC<HandDockProps> = ({
       </div>
 
       {/* Tactile Hand Organization Toolbar + Compact Vim Shortcut Legend */}
-      <div className={`${vp.isCompactHeight ? 'mt-0.5 text-[10px]' : 'mt-1 text-[11px]'} flex items-center justify-center gap-2`}>
-        <div className={`flex items-center gap-1 ${vp.isCompactHeight ? 'px-2 py-0.5' : 'px-2.5 py-1'} rounded-full salon-glass border-amber-300/25`}>
+      <div className={`${vp.isCompactHeight ? 'mt-0.5 text-[10px]' : 'mt-1 text-[11px]'} flex items-center justify-center gap-1.5 md:gap-2 max-w-full px-2`}>
+        {compactToolbarLeft}
+        <div className={`flex items-center gap-1 ${vp.isCompactHeight ? 'px-2 py-0.5' : 'px-2.5 py-1'} rounded-full salon-glass border-amber-300/25 overflow-x-auto`}>
           <button
             type="button"
             onClick={onSortByRank}
@@ -1146,7 +1270,7 @@ export const HandDock: React.FC<HandDockProps> = ({
             title="按当前点数大小理牌（快捷键 R）"
           >
             <ArrowUpDown className="w-3 h-3 text-amber-300" />
-            按点数<span className="hidden md:inline"> (R)</span>
+            按点数{!vp.isMobileDevice && vp.width >= 768 && <span> (R)</span>}
           </button>
           <span className="text-white/15">|</span>
           <button
@@ -1156,7 +1280,7 @@ export const HandDock: React.FC<HandDockProps> = ({
             title="按花色整理手牌（快捷键 F）"
           >
             <LayoutGrid className="w-3 h-3 text-amber-300" />
-            按花色<span className="hidden md:inline"> (F)</span>
+            按花色{!vp.isMobileDevice && vp.width >= 768 && <span> (F)</span>}
           </button>
           <span className="text-white/15">|</span>
           <button
@@ -1171,7 +1295,7 @@ export const HandDock: React.FC<HandDockProps> = ({
             title="将已选牌叠成一列（快捷键 G）"
           >
             <Layers className="w-3 h-3" />
-            叠为一列<span className="hidden md:inline"> (G)</span>
+            叠为一列{!vp.isMobileDevice && vp.width >= 768 && <span> (G)</span>}
           </button>
           {hasAnyStack && (
             <>
@@ -1216,13 +1340,15 @@ export const HandDock: React.FC<HandDockProps> = ({
       {drag?.active && (
         <div
           style={{
-            left: `${drag.currentX - 53}px`,
-            top: `${drag.currentY - 76}px`,
+            left: `${drag.currentX - Math.round(cardWidth / 2)}px`,
+            top: `${drag.currentY - Math.round(cardHeight / 2)}px`,
           }}
-          className="fixed pointer-events-none z-[100] flex -space-x-16 rotate-[3deg] scale-105 drop-shadow-[0_18px_28px_rgba(0,0,0,0.65)]"
+          className={`fixed pointer-events-none z-[100] flex ${
+            useCompactCard ? '-space-x-9' : '-space-x-16'
+          } rotate-[3deg] scale-105 drop-shadow-[0_18px_28px_rgba(0,0,0,0.65)]`}
         >
           {drag.draggedCards.slice(0, 6).map((c) => (
-            <PlayingCard key={c.id} card={c} size="md" selected badges={getCardBadges(c)} />
+            <PlayingCard key={c.id} card={c} size={cardSize} selected badges={getCardBadges(c)} />
           ))}
           {drag.draggedCards.length > 6 && (
             <div className="self-center ml-3 px-2 py-1 rounded-full bg-amber-400 text-slate-950 text-xs font-black">

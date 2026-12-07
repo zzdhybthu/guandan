@@ -20,7 +20,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, defaultTab = 'guan
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[760px] max-h-[88dvh] md:max-h-[82vh] rounded-2xl md:rounded-3xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[760px] max-h-[92%] rounded-2xl md:rounded-3xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Header */}
         <div className="flex items-center justify-between px-4 md:px-6 py-3 md:py-4 border-b border-amber-300/20 bg-slate-950/60">

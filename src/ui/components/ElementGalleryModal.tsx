@@ -8,6 +8,7 @@ import {
   SUIT_VARIANT_DESCRIPTIONS,
 } from '../elements';
 import { ChevronLeft, ChevronRight, Sparkles, X, ZoomIn } from 'lucide-react';
+import { useViewport } from '../useViewport';
 
 interface ElementGalleryModalProps {
   open: boolean;
@@ -25,6 +26,7 @@ const VARIANT_TABS: Array<{ key: GalleryVariant; label: string; tint: string }> 
 ];
 
 export const ElementGalleryModal: React.FC<ElementGalleryModalProps> = ({ open, onClose }) => {
+  const vp = useViewport();
   const [variant, setVariant] = useState<GalleryVariant>('base');
   const [detailRank, setDetailRank] = useState<Rank | null>(null);
 
@@ -80,7 +82,7 @@ export const ElementGalleryModal: React.FC<ElementGalleryModalProps> = ({ open, 
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[1060px] max-h-[90dvh] rounded-2xl md:rounded-3xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[1060px] max-h-[94%] rounded-2xl md:rounded-3xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-3 md:py-4 border-b border-amber-300/20 bg-slate-950/60">
@@ -180,35 +182,45 @@ export const ElementGalleryModal: React.FC<ElementGalleryModalProps> = ({ open, 
             e.stopPropagation();
             setDetailRank(null);
           }}
-          className="fixed inset-0 z-[85] bg-black/82 backdrop-blur-lg flex items-center justify-center p-3 md:p-6"
+          className="fixed inset-0 z-[85] bg-black/82 backdrop-blur-lg flex items-center justify-center p-2.5 md:p-6"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-[820px] max-h-[92dvh] overflow-y-auto md:overflow-hidden rounded-2xl md:rounded-3xl salon-glass border-amber-300/55 shadow-[0_24px_80px_rgba(0,0,0,0.7)] grid grid-cols-1 md:grid-cols-[1.08fr_1fr]"
+            className={`relative w-full max-w-[820px] max-h-[94%] overflow-y-auto rounded-2xl md:rounded-3xl salon-glass border-amber-300/55 shadow-[0_24px_80px_rgba(0,0,0,0.7)] grid ${
+              vp.isCompactHeight ? 'grid-cols-[0.95fr_1.1fr]' : 'grid-cols-1 md:grid-cols-[1.08fr_1fr]'
+            }`}
           >
             {/* Left: Large High-Resolution Full-Body Character Stage with Symmetrical Prev/Next Controls */}
-            <div className="relative bg-[#fffdf8] flex items-center justify-center p-3 md:p-4 min-h-[280px] md:min-h-[440px] max-h-[52dvh] md:max-h-[84vh]">
+            <div
+              className={`relative bg-[#fffdf8] flex items-center justify-center p-2.5 md:p-4 ${
+                vp.isCompactHeight
+                  ? 'min-h-[260px]'
+                  : 'min-h-[260px] md:min-h-[440px]'
+              }`}
+            >
               <button
                 type="button"
                 aria-label="上一个角色"
                 onClick={() => stepDetail(-1)}
-                className="absolute left-3 top-1/2 -translate-y-1/2 z-20 p-2 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-amber-300/45 text-amber-100 shadow-lg cursor-pointer transition"
+                className="absolute left-2.5 md:left-3 top-1/2 -translate-y-1/2 z-20 p-1.5 md:p-2 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-amber-300/45 text-amber-100 shadow-lg cursor-pointer transition"
               >
-                <ChevronLeft className="w-5 h-5" />
+                <ChevronLeft className="w-4 h-4 md:w-5 md:h-5" />
               </button>
               <button
                 type="button"
                 aria-label="下一个角色"
                 onClick={() => stepDetail(1)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 z-20 p-2 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-amber-300/45 text-amber-100 shadow-lg cursor-pointer transition"
+                className="absolute right-2.5 md:right-3 top-1/2 -translate-y-1/2 z-20 p-1.5 md:p-2 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-amber-300/45 text-amber-100 shadow-lg cursor-pointer transition"
               >
-                <ChevronRight className="w-5 h-5" />
+                <ChevronRight className="w-4 h-4 md:w-5 md:h-5" />
               </button>
 
               <img
                 src={getElementCardImage(detailRank, detailIsJoker ? 'joker' : variant)}
                 alt={`${detailEl.symbol} ${detailEl.nameZh}`}
-                className="max-h-[46dvh] md:max-h-[76vh] w-auto object-contain select-none"
+                className={`${
+                  vp.isCompactHeight ? 'max-h-[280px]' : 'max-h-[340px] md:max-h-[600px]'
+                } w-auto object-contain select-none`}
               />
               {!detailIsJoker && activeTab.tint && (
                 <div

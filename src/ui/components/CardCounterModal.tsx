@@ -10,6 +10,7 @@ import {
 } from '../../engine/core/types';
 import { countByRank, getRemainingPool } from '../../engine/core/memory';
 import { VISION_LABELS } from '../characters';
+import { useViewport } from '../useViewport';
 import { Brain, Calculator, Eye, History, X } from 'lucide-react';
 
 interface CardCounterModalProps {
@@ -38,6 +39,7 @@ export const CardCounterModal: React.FC<CardCounterModalProps> = ({
   playerNames,
 }) => {
   const [tab, setTab] = useState<'counter' | 'telemetry' | 'history'>(initialTab);
+  const vp = useViewport();
 
   useEffect(() => {
     if (open) setTab(initialTab);
@@ -50,9 +52,15 @@ export const CardCounterModal: React.FC<CardCounterModalProps> = ({
   const maxPerRank = (r: Rank) => (r >= 15 ? memory.deckCount : memory.deckCount * 4);
 
   return (
-    <div className="fixed top-14 md:top-16 right-3 md:right-4 z-50 w-[min(410px,calc(100vw-24px))] max-h-[76dvh] rounded-2xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden">
+    <div
+      className={`fixed z-50 w-[min(410px,calc(100%-20px))] rounded-2xl salon-glass border-amber-300/45 shadow-2xl flex flex-col overflow-hidden ${
+        vp.isCompactHeight
+          ? 'top-10 right-2 max-h-[calc(100%-46px)]'
+          : 'top-12 md:top-16 right-2.5 md:right-4 max-h-[82%]'
+      }`}
+    >
       {/* Header Tabs */}
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-amber-300/20 bg-slate-950/60">
+      <div className={`flex items-center justify-between ${vp.isCompactHeight ? 'px-2.5 py-1.5' : 'px-3.5 py-2.5'} border-b border-amber-300/20 bg-slate-950/60`}>
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -102,7 +110,7 @@ export const CardCounterModal: React.FC<CardCounterModalProps> = ({
       </div>
 
       {/* Content */}
-      <div className="p-3.5 overflow-y-auto space-y-3">
+      <div className={`${vp.isCompactHeight ? 'p-2.5 space-y-2' : 'p-3.5 space-y-3'} overflow-y-auto`}>
         {tab === 'counter' ? (
           <>
             <div className="text-[11px] text-slate-300/85 flex items-center justify-between">
@@ -110,7 +118,7 @@ export const CardCounterModal: React.FC<CardCounterModalProps> = ({
               <span className="text-amber-300 font-bold">总计 {remainingPool.length} 张</span>
             </div>
 
-            <div className="grid grid-cols-5 gap-2">
+            <div className={`grid grid-cols-5 ${vp.isCompactHeight ? 'gap-1.5' : 'gap-2'}`}>
               {DISPLAY_RANKS.map((r) => {
                 const cnt = rankCounts[r];
                 const isLv = currentLevel === r;
@@ -118,7 +126,9 @@ export const CardCounterModal: React.FC<CardCounterModalProps> = ({
                 return (
                   <div
                     key={r}
-                    className={`flex flex-col items-center justify-center py-2 px-1 rounded-xl border transition ${
+                    className={`flex flex-col items-center justify-center ${
+                      vp.isCompactHeight ? 'py-1 px-0.5 rounded-lg' : 'py-2 px-1 rounded-xl'
+                    } border transition ${
                       cnt === 0
                         ? 'bg-slate-900/40 border-white/5 opacity-40'
                         : isJoker
@@ -129,17 +139,17 @@ export const CardCounterModal: React.FC<CardCounterModalProps> = ({
                     }`}
                   >
                     <span
-                      className={`text-xs font-black ${
+                      className={`${vp.isCompactHeight ? 'text-[10px]' : 'text-xs'} font-black ${
                         r === 16 ? 'text-rose-300' : r === 15 ? 'text-indigo-300' : isLv ? 'text-amber-300' : 'text-slate-100'
                       }`}
                     >
                       {RANK_LABELS[r]}
                       {isLv ? '·级' : ''}
                     </span>
-                    <span className={`text-lg font-display-jp font-black mt-0.5 ${cnt > 0 ? 'text-amber-200' : 'text-slate-600'}`}>
+                    <span className={`${vp.isCompactHeight ? 'text-sm mt-0' : 'text-lg mt-0.5'} font-display-jp font-black ${cnt > 0 ? 'text-amber-200' : 'text-slate-600'}`}>
                       {cnt}
                     </span>
-                    <span className="text-[9px] text-slate-500">/ {maxPerRank(r)}</span>
+                    <span className="text-[9px] text-slate-500 leading-none">/ {maxPerRank(r)}</span>
                   </div>
                 );
               })}

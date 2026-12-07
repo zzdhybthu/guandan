@@ -12,7 +12,7 @@ export interface PlayingCardBadges {
 
 interface PlayingCardProps {
   card: Card;
-  size?: 'xs' | 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'ms' | 'sm' | 'md' | 'lg';
   selected?: boolean;
   focused?: boolean;
   dimmed?: boolean;
@@ -25,8 +25,9 @@ interface PlayingCardProps {
   onDoubleClick?: (e: React.MouseEvent) => void;
 }
 
-const SIZE_STYLES: Record<'xs' | 'sm' | 'md' | 'lg', { box: string; rank: string; suit: number }> = {
+const SIZE_STYLES: Record<'xs' | 'ms' | 'sm' | 'md' | 'lg', { box: string; rank: string; suit: number }> = {
   xs: { box: 'w-[48px] h-[68px] rounded-md', rank: 'text-[11px] leading-none', suit: 9 },
+  ms: { box: 'w-[62px] h-[90px] rounded-[8px]', rank: 'text-[14px] leading-none', suit: 11 },
   sm: { box: 'w-[72px] h-[104px] rounded-[9px]', rank: 'text-[15px] leading-none', suit: 13 },
   md: { box: 'w-[106px] h-[152px] rounded-[13px]', rank: 'text-[21px] leading-none', suit: 16 },
   lg: { box: 'w-[126px] h-[180px] rounded-[15px]', rank: 'text-[25px] leading-none', suit: 19 },
@@ -220,6 +221,8 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
 
   return (
     <div
+      data-card-id={card.id}
+      data-selected={selected ? 'true' : 'false'}
       style={style}
       onPointerDown={onPointerDown}
       onPointerEnter={onPointerEnter}
@@ -271,10 +274,10 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
       >
         {isJoker ? (
           <div className="flex flex-col items-center font-serif-jp font-black leading-[1.04] tracking-tighter">
-            <span className={size === 'xs' ? 'text-[9px]' : size === 'sm' ? 'text-[11px]' : 'text-[14px]'}>
+            <span className={size === 'xs' ? 'text-[9px]' : size === 'ms' ? 'text-[10px]' : size === 'sm' ? 'text-[11px]' : 'text-[14px]'}>
               {isBigJoker ? '大' : '小'}
             </span>
-            <span className={size === 'xs' ? 'text-[9px]' : size === 'sm' ? 'text-[11px]' : 'text-[14px]'}>
+            <span className={size === 'xs' ? 'text-[9px]' : size === 'ms' ? 'text-[10px]' : size === 'sm' ? 'text-[11px]' : 'text-[14px]'}>
               王
             </span>
           </div>
@@ -285,18 +288,18 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
             </span>
             <SuitSvg suit={card.suit} size={cfg.suit} className="mt-[2px]" />
             {/* Compact Left-Rail Game Tag so special cards stay visible even in tight overlap */}
-            {size === 'md' && badges?.isWildcard && (
-              <span className="mt-[3px] px-[4px] py-[1px] rounded bg-gradient-to-br from-rose-500 to-amber-500 text-white text-[9px] font-black leading-none shadow">
+            {(size === 'md' || size === 'sm' || size === 'ms') && badges?.isWildcard && (
+              <span className="mt-[2px] px-[3px] py-[1px] rounded bg-gradient-to-br from-rose-500 to-amber-500 text-white text-[8px] md:text-[9px] font-black leading-none shadow">
                 配
               </span>
             )}
-            {size === 'md' && !badges?.isWildcard && badges?.isLevelCard && (
-              <span className="mt-[3px] px-[4px] py-[1px] rounded bg-amber-500 text-white text-[9px] font-black leading-none shadow">
+            {(size === 'md' || size === 'sm' || size === 'ms') && !badges?.isWildcard && badges?.isLevelCard && (
+              <span className="mt-[2px] px-[3px] py-[1px] rounded bg-amber-500 text-white text-[8px] md:text-[9px] font-black leading-none shadow">
                 级
               </span>
             )}
-            {size === 'md' && !badges?.isWildcard && !badges?.isLevelCard && badges?.isTrump && (
-              <span className="mt-[3px] px-[4px] py-[1px] rounded bg-indigo-700 text-amber-200 text-[9px] font-bold leading-none shadow">
+            {(size === 'md' || size === 'sm' || size === 'ms') && !badges?.isWildcard && !badges?.isLevelCard && badges?.isTrump && (
+              <span className="mt-[2px] px-[3px] py-[1px] rounded bg-indigo-700 text-amber-200 text-[8px] md:text-[9px] font-bold leading-none shadow">
                 主
               </span>
             )}

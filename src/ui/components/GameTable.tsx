@@ -90,6 +90,7 @@ import {
   MicOff,
   Music,
   RefreshCw,
+  RotateCw,
   Sparkles,
   Trophy,
   Volume2,
@@ -577,26 +578,29 @@ export const GameTable: React.FC<GameTableProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  // Direct Drag-Off-Deck / Drag-Pending-Card into HandDock!
+  // Direct Drag-Off-Deck / Drag-Pending-Card into HandDock (rotation-aware!)
   useEffect(() => {
     if (!draggingDraw) return;
     const onMove = (e: PointerEvent) => {
       setDraggingDraw((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : null));
     };
     const onUp = (e: PointerEvent) => {
-      const viewportH = window.innerHeight;
-      if (e.clientY > viewportH - 300) {
+      const pt = vp.toStagePoint(e.clientX, e.clientY);
+      const dropZoneHeight = vp.isCompactHeight ? 165 : 290;
+      if (pt.y > vp.height - dropZoneHeight) {
         placePendingAtSlotIndex(insertCursorIdx);
       }
       setDraggingDraw(null);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-  }, [draggingDraw, insertCursorIdx, placePendingAtSlotIndex]);
+  }, [draggingDraw, insertCursorIdx, placePendingAtSlotIndex, vp]);
 
   const handleStartDragFromDeck = (e: React.PointerEvent) => {
     if (state.phase !== 'drawing' || state.drawTurnSeat !== 0 || state.pendingHumanDraw) return;
@@ -1350,17 +1354,18 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (state.gameId === 'bashifen') {
       const lp = state.lastPlayBySeat[seat];
       if (!lp) return null;
+      const overlapClass = playedCardSize === 'xs' ? (lp.cards.length >= 5 ? '-space-x-7' : '-space-x-5') : '-space-x-6';
       return (
-        <div className="flex flex-col items-center gap-1 animate-card-play">
-          <div className="flex -space-x-6">
+        <div className="flex flex-col items-center gap-0.5 md:gap-1 animate-card-play">
+          <div className={`flex ${overlapClass}`}>
             {lp.cards.map((c, idx) => (
               <div key={c.id} style={{ transform: `rotate(${(idx - (lp.cards.length - 1) / 2) * 2.2}deg)` }}>
-                <PlayingCard card={c} size="sm" badges={getCardBadges(c)} />
+                <PlayingCard card={c} size={playedCardSize} badges={getCardBadges(c)} />
               </div>
             ))}
           </div>
           <span
-            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold shadow ${
+            className={`px-2 py-0.5 rounded-full text-[9px] md:text-[10px] font-bold shadow ${
               lp.isRuff
                 ? 'bg-teal-500/30 border border-teal-300/60 text-teal-100'
                 : 'bg-slate-950/75 border border-white/15 text-amber-100/90'
@@ -1376,23 +1381,31 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (!lp) return null;
     if (lp.type === 'pass') {
       return (
-        <div className="px-4 py-1.5 rounded-full salon-glass border-white/20 text-slate-200 font-serif-jp font-bold text-sm tracking-widest animate-card-play">
+        <div className="px-2.5 md:px-4 py-0.5 md:py-1.5 rounded-full salon-glass border-white/20 text-slate-200 font-serif-jp font-bold text-xs md:text-sm tracking-widest animate-card-play whitespace-nowrap">
           {lp.label}
         </div>
       );
     }
 
     const cards = lp.combo?.cards ?? [];
+    const overlapClass =
+      playedCardSize === 'xs'
+        ? cards.length >= 6
+          ? '-space-x-8'
+          : cards.length >= 4
+            ? '-space-x-6'
+            : '-space-x-5'
+        : '-space-x-6';
     return (
-      <div className="flex flex-col items-center gap-1 animate-card-play">
-        <div className="flex -space-x-6">
+      <div className="flex flex-col items-center gap-0.5 md:gap-1 animate-card-play">
+        <div className={`flex ${overlapClass}`}>
           {cards.map((c, idx) => (
-            <div key={c.id} style={{ transform: `rotate(${(idx - (cards.length - 1) / 2) * 2}deg)` }}>
+            <div key={c.id} style={{ transform: `rotate(${(idx - (cards.length - 1) / 2) * 1.8}deg)` }}>
               <PlayingCard card={c} size={playedCardSize} badges={getCardBadges(c)} />
             </div>
           ))}
         </div>
-        <span className="px-2.5 py-0.5 rounded-full bg-slate-950/75 border border-amber-300/35 text-amber-200 text-[10px] font-bold shadow">
+        <span className="px-2 md:px-2.5 py-0.5 rounded-full bg-slate-950/75 border border-amber-300/35 text-amber-200 text-[9px] md:text-[10px] font-bold shadow whitespace-nowrap">
           {lp.label}
         </span>
       </div>
@@ -1439,11 +1452,17 @@ export const GameTable: React.FC<GameTableProps> = ({
       {/* ===== TOP HUD BAR ===== */}
       <header
         className={`relative z-30 ${
-          vp.isCompactHeight ? 'h-9 px-2' : 'h-11 md:h-13 px-2 md:px-4'
-        } flex items-center justify-between gap-1.5 md:gap-2 border-b border-amber-300/20 bg-slate-950/75 backdrop-blur-md shrink-0 overflow-x-auto`}
+          vp.isCompactHeight
+            ? 'h-9 px-2 gap-1.5'
+            : vp.width < 460
+              ? 'h-10 px-1.5 gap-1'
+              : 'h-11 md:h-13 px-2 md:px-4 gap-1.5 md:gap-2'
+        } flex items-center justify-between border-b border-amber-300/20 shrink-0`}
       >
+        {/* Separate frosted background layer so backdrop-filter never traps fixed popovers inside header */}
+        <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-md -z-10 pointer-events-none" />
         {/* Left: Back + Game Title + Scoreboard */}
-        <div className="flex items-center gap-1.5 md:gap-2 min-w-0 shrink-0">
+        <div className={`flex items-center min-w-0 shrink-0 ${vp.width < 460 ? 'gap-1' : 'gap-1.5 md:gap-2'}`}>
           <button
             type="button"
             aria-label="返回大厅"
@@ -1451,37 +1470,50 @@ export const GameTable: React.FC<GameTableProps> = ({
               aiClient.cancelAll();
               onBackToLobby();
             }}
-            className="flex items-center gap-1 px-2 md:px-2.5 py-1 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+            className={`flex items-center gap-1 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+              vp.width < 460 ? 'p-1.5' : 'px-2 md:px-2.5 py-1'
+            }`}
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">大厅</span>
+            {vp.width >= 1024 && <span>大厅</span>}
           </button>
 
-          <div className="flex items-center gap-1.5 px-2 lg:px-3 py-1 rounded-xl bg-amber-400/15 border border-amber-300/40 whitespace-nowrap shrink-0">
-            <span className="font-serif-jp font-black text-xs lg:text-sm text-amber-200">{plugin.nameZh}</span>
-            <span className="hidden lg:inline text-white/25">|</span>
-            <span className="hidden lg:inline text-xs text-amber-100/90 font-semibold">第{state.roundNumber}局</span>
-          </div>
+          {vp.width >= 460 && (
+            <div className="flex items-center gap-1.5 px-2 lg:px-3 py-1 rounded-xl bg-amber-400/15 border border-amber-300/40 whitespace-nowrap shrink-0">
+              <span className="font-serif-jp font-black text-xs lg:text-sm text-amber-200">{plugin.nameZh}</span>
+              {vp.width >= 1024 && (
+                <>
+                  <span className="text-white/25">|</span>
+                  <span className="text-xs text-amber-100/90 font-semibold">第{state.roundNumber}局</span>
+                </>
+              )}
+            </div>
+          )}
 
           {/* Game-specific Live Scoreboard Pill */}
           {state.gameId === 'guandan' && (
-            <div className="flex items-center gap-1.5 lg:gap-3 px-2 lg:px-3.5 py-1 rounded-xl bg-slate-900/80 border border-white/15 text-[11px] lg:text-xs whitespace-nowrap shrink-0">
+            <div
+              className={`flex items-center rounded-xl bg-slate-900/80 border border-white/15 whitespace-nowrap shrink-0 ${
+                vp.width < 460 ? 'gap-1 px-1.5 py-1 text-[10px]' : 'gap-1.5 lg:gap-3 px-2 lg:px-3.5 py-1 text-[11px] lg:text-xs'
+              }`}
+            >
+              {vp.width < 460 && <span className="font-serif-jp font-black text-amber-200">掼蛋</span>}
               <span className="text-teal-300 font-bold">
-                <span className="hidden lg:inline">我方打 </span>{RANK_LABELS[state.teamLevels[0]]}
+                {vp.width >= 1024 && <span>我方打 </span>}{RANK_LABELS[state.teamLevels[0]]}
               </span>
               <span className="text-slate-500">:</span>
               <span className="text-rose-300 font-bold">
-                <span className="hidden lg:inline">敌方打 </span>{RANK_LABELS[state.teamLevels[1]]}
+                {vp.width >= 1024 && <span>敌方打 </span>}{RANK_LABELS[state.teamLevels[1]]}
               </span>
               <span className="text-white/20">|</span>
-              <span className="text-amber-300 font-black flex items-center gap-1">
-                <Sparkles className="w-3 h-3 hidden lg:inline" />
-                <span className="hidden lg:inline">当前级牌：</span>♥{RANK_LABELS[state.currentLevel]}
+              <span className="text-amber-300 font-black flex items-center gap-0.5">
+                {vp.width >= 1024 && <Sparkles className="w-3 h-3" />}
+                {vp.width >= 1024 && <span>当前级牌：</span>}♥{RANK_LABELS[state.currentLevel]}
               </span>
-              {state.phase === 'drawing' && state.starterCard && (
+              {state.phase === 'drawing' && state.starterCard && vp.width >= 1024 && (
                 <>
-                  <span className="hidden lg:inline text-white/20">|</span>
-                  <span className="hidden lg:inline text-sky-200 font-bold">
+                  <span className="text-white/20">|</span>
+                  <span className="text-sky-200 font-bold">
                     先手：{state.starterCard.suit === 'joker' ? RANK_LABELS[state.starterCard.rank] : `${SUIT_SYMBOLS[state.starterCard.suit]}${RANK_LABELS[state.starterCard.rank]}`}
                   </span>
                 </>
@@ -1490,39 +1522,55 @@ export const GameTable: React.FC<GameTableProps> = ({
           )}
 
           {state.gameId === 'doudizhu' && (
-            <div className="flex items-center gap-1.5 md:gap-2 px-2 md:px-2.5 py-1 rounded-xl bg-slate-900/80 border border-white/15 text-[11px] md:text-xs whitespace-nowrap shrink-0">
+            <div
+              className={`flex items-center rounded-xl bg-slate-900/80 border border-white/15 whitespace-nowrap shrink-0 ${
+                vp.width < 460 ? 'gap-1 px-1.5 py-1 text-[10px]' : 'gap-1.5 md:gap-2 px-2 md:px-2.5 py-1 text-[11px] md:text-xs'
+              }`}
+            >
               <span className="text-amber-300 font-bold">
-                地主{' '}
+                地主
                 {state.landlordCard.suit === 'joker'
                   ? RANK_LABELS[state.landlordCard.rank]
                   : `${SUIT_SYMBOLS[state.landlordCard.suit]}${RANK_LABELS[state.landlordCard.rank]}`}
               </span>
               <span className="text-white/20">|</span>
               <span className="text-rose-300 font-black">×{state.multiplier}</span>
-              <span className="hidden lg:inline text-white/20">|</span>
-              <div className="hidden lg:flex items-center gap-1">
-                <span className="text-slate-400">底牌:</span>
-                {state.bottomCardsRevealed ? (
-                  state.bottomCards.map((c) => (
-                    <span
-                      key={c.id}
-                      className="px-1 py-0.5 rounded bg-[#fffdf8] text-slate-900 font-black text-[10px] leading-none"
-                    >
-                      {c.suit === 'joker' ? RANK_LABELS[c.rank] : `${SUIT_SYMBOLS[c.suit]}${RANK_LABELS[c.rank]}`}
-                    </span>
-                  ))
-                ) : (
-                  <span className="text-sky-200/85 font-semibold text-[11px]">待亮底</span>
-                )}
-              </div>
+              {vp.width >= 1024 && (
+                <>
+                  <span className="text-white/20">|</span>
+                  <div className="flex items-center gap-1">
+                    <span className="text-slate-400">底牌:</span>
+                    {state.bottomCardsRevealed ? (
+                      state.bottomCards.map((c) => (
+                        <span
+                          key={c.id}
+                          className="px-1 py-0.5 rounded bg-[#fffdf8] text-slate-900 font-black text-[10px] leading-none"
+                        >
+                          {c.suit === 'joker' ? RANK_LABELS[c.rank] : `${SUIT_SYMBOLS[c.suit]}${RANK_LABELS[c.rank]}`}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-sky-200/85 font-semibold text-[11px]">待亮底</span>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           )}
 
           {state.gameId === 'bashifen' && (
-            <div className="flex items-center gap-1.5 md:gap-3 px-2 md:px-3.5 py-1 rounded-xl bg-slate-900/80 border border-white/15 text-[11px] md:text-xs whitespace-nowrap shrink-0">
-              <span className="hidden sm:inline text-teal-300 font-bold">我方{RANK_LABELS[state.teamLevels[0]]}</span>
-              <span className="hidden sm:inline text-rose-300 font-bold">敌方{RANK_LABELS[state.teamLevels[1]]}</span>
-              <span className="hidden sm:inline text-white/20">|</span>
+            <div
+              className={`flex items-center rounded-xl bg-slate-900/80 border border-white/15 whitespace-nowrap shrink-0 ${
+                vp.width < 460 ? 'gap-1 px-1.5 py-1 text-[10px]' : 'gap-1.5 md:gap-3 px-2 md:px-3.5 py-1 text-[11px] md:text-xs'
+              }`}
+            >
+              {vp.width >= 640 && (
+                <>
+                  <span className="text-teal-300 font-bold">我方{RANK_LABELS[state.teamLevels[0]]}</span>
+                  <span className="text-rose-300 font-bold">敌方{RANK_LABELS[state.teamLevels[1]]}</span>
+                  <span className="text-white/20">|</span>
+                </>
+              )}
               <span className="text-amber-300 font-black">
                 {state.trumpSuit ? (state.trumpSuit === 'joker' ? '无主' : `${SUIT_SYMBOLS[state.trumpSuit]}`) : '待亮'}·打{RANK_LABELS[state.currentLevel]}
               </span>
@@ -1535,26 +1583,42 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
 
         {/* Right Utility Controls */}
-        <div className="flex items-center gap-1 md:gap-1.5 shrink-0">
-          {state.gameId === 'bashifen' && state.lastCompletedTrick && (
+        <div className={`flex items-center shrink-0 ${vp.width < 460 ? 'gap-1' : 'gap-1 md:gap-1.5'}`}>
+          {vp.isMobileDevice && (
+            <button
+              type="button"
+              onClick={vp.toggleOrientation}
+              aria-label={vp.isLandscape ? '切换竖屏' : '切换横屏'}
+              title={vp.isLandscape ? '切换为竖屏布局' : '切换为横屏布局（推荐）'}
+              className={`flex items-center gap-0.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-300/55 text-sky-100 font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                vp.width < 460 ? 'px-1.5 py-1 text-[10px]' : 'px-2 py-1 text-[11px]'
+              }`}
+            >
+              <RotateCw className="w-3 h-3 text-sky-300" />
+              <span>{vp.isLandscape ? '竖屏' : '横屏'}</span>
+            </button>
+          )}
+          {state.gameId === 'bashifen' && state.lastCompletedTrick && vp.width >= 640 && (
             <button
               type="button"
               onClick={() => setShowLastTrick((v) => !v)}
-              className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
             >
               <History className="w-3.5 h-3.5 text-amber-300" />
               上一墩
             </button>
           )}
 
-          <div className="hidden sm:block">
-            <HintConfigControl
-              hintConfig={hintConfig}
-              onChange={updateHintConfig}
-              placement="down"
-              compact
-            />
-          </div>
+          {vp.width >= 640 && (
+            <div>
+              <HintConfigControl
+                hintConfig={hintConfig}
+                onChange={updateHintConfig}
+                placement="down"
+                compact
+              />
+            </div>
+          )}
 
           <button
             type="button"
@@ -1564,14 +1628,16 @@ export const GameTable: React.FC<GameTableProps> = ({
                 c.open && c.tab === 'counter' ? { ...c, open: false } : { open: true, tab: 'counter' },
               )
             }
-            className={`flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1 rounded-xl border text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+              vp.width < 460 ? 'p-1.5' : 'px-2 lg:px-2.5 py-1.5'
+            } ${
               counterModal.open && counterModal.tab === 'counter'
                 ? 'bg-amber-400/25 border-amber-300/65 text-amber-100'
                 : 'bg-white/8 hover:bg-white/15 border-white/15 text-slate-200'
             }`}
           >
             <Calculator className="w-3.5 h-3.5 text-amber-300" />
-            <span className="hidden lg:inline">记牌器</span>
+            {vp.width >= 1024 && <span>记牌器</span>}
           </button>
 
           <button
@@ -1582,35 +1648,41 @@ export const GameTable: React.FC<GameTableProps> = ({
                 c.open && c.tab === 'telemetry' ? { ...c, open: false } : { open: true, tab: 'telemetry' },
               )
             }
-            className={`flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1 rounded-xl border text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+              vp.width < 460 ? 'p-1.5' : 'px-2 lg:px-2.5 py-1.5'
+            } ${
               counterModal.open && counterModal.tab === 'telemetry'
                 ? 'bg-amber-400/25 border-amber-300/65 text-amber-100'
                 : 'bg-white/8 hover:bg-white/15 border-white/15 text-slate-200'
             }`}
           >
             <Brain className="w-3.5 h-3.5 text-sky-300" />
-            <span className="hidden lg:inline">AI推演</span>
+            {vp.width >= 1024 && <span>AI推演</span>}
           </button>
 
-          <button
-            type="button"
-            title="元素图鉴"
-            onClick={onOpenGallery}
-            className="hidden sm:flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-pink-100 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-pink-300" />
-            <span className="hidden lg:inline">图鉴</span>
-          </button>
+          {vp.width >= 640 && (
+            <button
+              type="button"
+              title="元素图鉴"
+              onClick={onOpenGallery}
+              className="flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-pink-100 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-pink-300" />
+              {vp.width >= 1024 && <span>图鉴</span>}
+            </button>
+          )}
 
-          <button
-            type="button"
-            title="规则说明"
-            onClick={onOpenRules}
-            className="hidden sm:flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <BookOpen className="w-3.5 h-3.5 text-amber-300" />
-            <span className="hidden lg:inline">规则</span>
-          </button>
+          {vp.width >= 640 && (
+            <button
+              type="button"
+              title="规则说明"
+              onClick={onOpenRules}
+              className="flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-amber-300" />
+              {vp.width >= 1024 && <span>规则</span>}
+            </button>
+          )}
 
           <button
             type="button"
@@ -1629,31 +1701,36 @@ export const GameTable: React.FC<GameTableProps> = ({
               voicePack.setEnabled(next);
             }}
             title={voiceEnabled ? '关闭语音包' : '开启语音包'}
-            className={`flex items-center gap-1 px-2 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1 rounded-xl border text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+              vp.width < 460 ? 'p-1.5' : 'px-2 py-1.5'
+            } ${
               voiceEnabled
                 ? 'bg-rose-500/18 border-rose-300/45 text-rose-100'
                 : 'bg-white/8 border-white/15 text-slate-400'
             }`}
           >
             {voiceEnabled ? <Mic className="w-3.5 h-3.5 text-rose-300" /> : <MicOff className="w-3.5 h-3.5" />}
-            <span className="hidden lg:inline">语音包</span>
+            {vp.width >= 1024 && <span>语音包</span>}
           </button>
+
+          {vp.width >= 640 && (
+            <button
+              type="button"
+              onClick={onToggleBgm}
+              title={bgmOn ? '关闭背景乐' : '开启背景乐'}
+              className={`p-1.5 rounded-xl border transition cursor-pointer shrink-0 ${
+                bgmOn
+                  ? 'bg-sky-500/20 border-sky-300/50 text-sky-200'
+                  : 'bg-white/8 hover:bg-white/15 border-white/15 text-slate-400'
+              }`}
+            >
+              <Music className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             type="button"
-            onClick={onToggleBgm}
-            title={bgmOn ? '关闭背景乐' : '开启背景乐'}
-            className={`hidden sm:block p-1.5 rounded-xl border transition cursor-pointer ${
-              bgmOn
-                ? 'bg-sky-500/20 border-sky-300/50 text-sky-200'
-                : 'bg-white/8 hover:bg-white/15 border-white/15 text-slate-400'
-            }`}
-          >
-            <Music className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
+            title={muted ? '开启音效' : '静音'}
             onClick={onToggleMute}
             className="p-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-amber-200 cursor-pointer shrink-0"
           >
@@ -1713,8 +1790,8 @@ export const GameTable: React.FC<GameTableProps> = ({
 
           {/* TOP ROW: North Seat (4p games) or Status Pill (3p Dou Dizhu) */}
           <div
-            className={`relative z-20 flex flex-col items-center justify-start ${
-              vp.isCompactHeight ? 'min-h-0' : 'min-h-[82px]'
+            className={`relative z-20 flex flex-col items-center justify-start shrink-0 ${
+              vp.isCompactHeight ? 'h-[34px]' : 'min-h-[82px]'
             }`}
           >
             {vp.isCompactHeight && (
@@ -1769,13 +1846,9 @@ export const GameTable: React.FC<GameTableProps> = ({
               </div>
             )}
 
-            {/* North Seat Played Cards */}
-            {topSeatPlayer && (
-              <div
-                className={`${
-                  vp.isCompactHeight ? 'mt-0.5 min-h-0' : 'mt-2 min-h-[36px]'
-                } flex items-center justify-center`}
-              >
+            {/* North Seat Played Cards (portrait & desktop; in compact landscape rendered in center stage so West/East never clip!) */}
+            {topSeatPlayer && !vp.isCompactHeight && (
+              <div className="mt-2 min-h-[36px] flex items-center justify-center">
                 {renderSeatPlayedCards(topSeatPlayer.seat)}
               </div>
             )}
@@ -1855,14 +1928,17 @@ export const GameTable: React.FC<GameTableProps> = ({
                     </div>
                   )}
 
-                  {/* South (Human) Played Cards */}
-                  <div
-                    className={`${
-                      vp.isCompactHeight ? 'min-h-[48px]' : 'min-h-[108px]'
-                    } flex items-center justify-center`}
-                  >
-                    {renderSeatPlayedCards(0)}
-                  </div>
+                  {/* South (& North in compact landscape) Played Cards */}
+                  {vp.isCompactHeight ? (
+                    <div className="flex items-center justify-center gap-4 min-h-[56px]">
+                      {topSeatPlayer && renderSeatPlayedCards(topSeatPlayer.seat)}
+                      {renderSeatPlayedCards(0)}
+                    </div>
+                  ) : (
+                    <div className="min-h-[108px] flex items-center justify-center">
+                      {renderSeatPlayedCards(0)}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1894,85 +1970,52 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
           </div>
 
-          {/* BOTTOM-LEFT Human Identity Mini Badge inside felt */}
-          <div
-            className={`absolute z-20 flex items-center salon-glass border-amber-300/35 ${
-              vp.isCompactHeight
-                ? 'bottom-1 left-2 gap-1.5 px-1.5 py-0.5 rounded-xl'
-                : 'bottom-1.5 left-2 md:bottom-2.5 md:left-4 gap-1.5 md:gap-2 px-2 py-1 md:px-2.5 rounded-xl md:rounded-2xl'
-            }`}
-          >
-            <div
-              className={`${
-                vp.isCompactHeight ? 'w-6 h-6' : 'w-8 h-8 md:w-10 md:h-10'
-              } rounded-full overflow-hidden border-2 shrink-0 ${
-                currentSeat === 0 ? 'border-amber-300 active-turn-ring' : 'border-amber-200/50'
-              }`}
-            >
-              <img src={humanProfile.avatar} alt="你" className="w-full h-full object-cover" />
-            </div>
-            <div className="leading-tight">
-              <div className="flex items-center gap-1">
-                <span className="font-serif-jp font-bold text-[10px] md:text-xs text-amber-50">
-                  你{!vp.isCompactHeight && <span className="hidden sm:inline">（南家）</span>}
-                </span>
-                {state.gameId === 'doudizhu' && state.landlordSeat === 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-amber-400/25 text-amber-200 text-[9px] font-black inline-flex items-center gap-0.5">
-                    <Crown className="w-2.5 h-2.5" />
-                    地主
-                  </span>
-                )}
-                {state.gameId === 'bashifen' && state.bankerSeat === 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-amber-400/25 text-amber-200 text-[9px] font-black inline-flex items-center gap-0.5">
-                    <Crown className="w-2.5 h-2.5" />
-                    庄家
-                  </span>
-                )}
-              </div>
-              <div className="text-[10px] md:text-[11px] text-amber-200/80">
-                手牌 <strong className="text-amber-300">{state.hands[0].length}</strong> 张
-              </div>
-            </div>
-
-            {/* Player Quick Voice Emote Trigger */}
-            <div className="relative ml-1">
-              <button
-                type="button"
-                onClick={() => setEmoteMenuOpen((v) => !v)}
-                title="发送趣味语音表情（卡布奇诺 / 得得得）"
-                className="p-1.5 rounded-xl bg-amber-400/15 hover:bg-amber-400/30 border border-amber-300/40 text-amber-200 transition cursor-pointer"
+          {/* BOTTOM-LEFT Human Identity Mini Badge inside felt (hidden in compact landscape — moved cleanly to bottom toolbar for 0% felt occlusion!) */}
+          {!vp.isCompactHeight && (
+            <div className="absolute z-20 bottom-1.5 left-2 md:bottom-2.5 md:left-4 flex items-center gap-1.5 md:gap-2 px-2 py-1 md:px-2.5 rounded-xl md:rounded-2xl salon-glass border-amber-300/35">
+              <div
+                className={`w-8 h-8 md:w-10 md:h-10 rounded-full overflow-hidden border-2 shrink-0 ${
+                  currentSeat === 0 ? 'border-amber-300 active-turn-ring' : 'border-amber-200/50'
+                }`}
               >
-                <MessageCircle className="w-3.5 h-3.5" />
-              </button>
-              {emoteMenuOpen && (
-                <div className="absolute bottom-full left-0 mb-2 w-56 max-h-[min(320px,52dvh)] overflow-y-auto rounded-2xl salon-glass border-amber-300/50 p-1.5 shadow-2xl space-y-1 z-50">
-                  {QUICK_EMOTES.map((em, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => {
-                        setEmoteMenuOpen(false);
-                        voicePack.play(em.kind, em.speak, 'player', em.clipKey);
-                        if (em.kind === 'cappuccino') {
-                          triggerVfx('给阿姨倒一杯卡布奇诺！', 'cappuccino', '玩家高光时刻', {
-                            name: '你',
-                            avatar: humanProfile.avatar,
-                          });
-                        } else if (em.kind === 'high_win') {
-                          triggerVfx('得得得得得得得得得！', 'gold', '你发起了欢乐语音');
-                        } else {
-                          triggerVfx(em.label, 'violet', '玩家趣味语音');
-                        }
-                      }}
-                      className="w-full text-left px-3 py-1.5 rounded-xl hover:bg-amber-400/20 text-xs text-amber-100 font-semibold transition cursor-pointer"
-                    >
-                      {em.label}
-                    </button>
-                  ))}
+                <img src={humanProfile.avatar} alt="你" className="w-full h-full object-cover" />
+              </div>
+              <div className="leading-tight">
+                <div className="flex items-center gap-1">
+                  <span className="font-serif-jp font-bold text-[10px] md:text-xs text-amber-50">
+                    你<span className="hidden sm:inline">（南家）</span>
+                  </span>
+                  {state.gameId === 'doudizhu' && state.landlordSeat === 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-amber-400/25 text-amber-200 text-[9px] font-black inline-flex items-center gap-0.5">
+                      <Crown className="w-2.5 h-2.5" />
+                      地主
+                    </span>
+                  )}
+                  {state.gameId === 'bashifen' && state.bankerSeat === 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-amber-400/25 text-amber-200 text-[9px] font-black inline-flex items-center gap-0.5">
+                      <Crown className="w-2.5 h-2.5" />
+                      庄家
+                    </span>
+                  )}
                 </div>
-              )}
+                <div className="text-[10px] md:text-[11px] text-amber-200/80">
+                  手牌 <strong className="text-amber-300">{state.hands[0].length}</strong> 张
+                </div>
+              </div>
+
+              {/* Player Quick Voice Emote Trigger */}
+              <div className="relative ml-1">
+                <button
+                  type="button"
+                  onClick={() => setEmoteMenuOpen((v) => !v)}
+                  title="发送趣味语音表情（卡布奇诺 / 得得得）"
+                  className="p-1.5 rounded-xl bg-amber-400/15 hover:bg-amber-400/30 border border-amber-300/40 text-amber-200 transition cursor-pointer"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* ===== HUMAN INTERACTIVE HAND DOCK ===== */}
@@ -2008,22 +2051,100 @@ export const GameTable: React.FC<GameTableProps> = ({
           onSortByRank={handleSortByRank}
           onSortBySuit={handleSortBySuit}
           specialActionBar={specialActionBar}
+          compactToolbarLeft={
+            vp.isCompactHeight ? (
+              <div className="relative flex items-center gap-1.5 px-2 py-0.5 rounded-full salon-glass border-amber-300/35 shrink-0">
+                <img
+                  src={humanProfile.avatar}
+                  alt="你"
+                  className={`w-4 h-4 rounded-full border object-cover ${
+                    currentSeat === 0 ? 'border-amber-300' : 'border-amber-200/50'
+                  }`}
+                />
+                <span className="text-[10px] font-bold text-amber-100 whitespace-nowrap">
+                  {state.hands[0].length}张
+                </span>
+                {state.gameId === 'doudizhu' && state.landlordSeat === 0 && (
+                  <Crown className="w-3 h-3 text-amber-300" />
+                )}
+                {state.gameId === 'bashifen' && state.bankerSeat === 0 && (
+                  <Crown className="w-3 h-3 text-amber-300" />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setEmoteMenuOpen((v) => !v)}
+                  title="发送趣味语音表情"
+                  className="p-0.5 rounded-full bg-amber-400/20 text-amber-200 cursor-pointer"
+                >
+                  <MessageCircle className="w-3 h-3" />
+                </button>
+              </div>
+            ) : undefined
+          }
         />
       </main>
 
-      {/* Floating Drag Ghost when dragging directly off the Draw Pile */}
-      {draggingDraw && (
-        <div
-          style={{ left: `${draggingDraw.x - 53}px`, top: `${draggingDraw.y - 76}px` }}
-          className="fixed pointer-events-none z-[110] rotate-[-4deg] scale-105 drop-shadow-[0_18px_28px_rgba(0,0,0,0.65)]"
-        >
-          <PlayingCard card={draggingDraw.card} size="md" selected badges={getCardBadges(draggingDraw.card)} />
-        </div>
+      {/* Unified Floating Quick Voice Emote Popover (never clipped by felt overflow-hidden in portrait OR landscape!) */}
+      {emoteMenuOpen && (
+        <>
+          <div
+            data-testid="emote-backdrop"
+            className="fixed inset-0 z-[75]"
+            onClick={() => setEmoteMenuOpen(false)}
+          />
+          <div
+            className={`fixed z-[80] rounded-2xl salon-glass border-amber-300/50 p-2 shadow-2xl overflow-y-auto ${
+              vp.isCompactHeight
+                ? 'left-3 bottom-9 w-[min(380px,calc(100%-24px))] max-h-[220px] grid grid-cols-2 gap-1'
+                : 'left-3 bottom-[245px] md:bottom-[230px] w-[min(260px,calc(100%-24px))] max-h-[290px] flex flex-col gap-1'
+            }`}
+          >
+            {QUICK_EMOTES.map((em, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => {
+                  setEmoteMenuOpen(false);
+                  voicePack.play(em.kind, em.speak, 'player', em.clipKey);
+                  if (em.kind === 'cappuccino') {
+                    triggerVfx('给阿姨倒一杯卡布奇诺！', 'cappuccino', '玩家高光时刻', {
+                      name: '你',
+                      avatar: humanProfile.avatar,
+                    });
+                  } else if (em.kind === 'high_win') {
+                    triggerVfx('得得得得得得得得得！', 'gold', '你发起了欢乐语音');
+                  } else {
+                    triggerVfx(em.label, 'violet', '玩家趣味语音');
+                  }
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-amber-400/20 text-[11px] md:text-xs text-amber-100 font-semibold transition cursor-pointer"
+              >
+                {em.label}
+              </button>
+            ))}
+          </div>
+        </>
       )}
+
+      {/* Floating Drag Ghost when dragging directly off the Draw Pile (rotation-aware!) */}
+      {draggingDraw && (() => {
+        const pt = vp.toStagePoint(draggingDraw.x, draggingDraw.y);
+        const ghostSize: 'ms' | 'sm' | 'md' = vp.isCompactHeight ? 'ms' : vp.isMobile ? 'sm' : 'md';
+        const gw = ghostSize === 'ms' ? 62 : ghostSize === 'sm' ? 72 : 106;
+        const gh = ghostSize === 'ms' ? 90 : ghostSize === 'sm' ? 104 : 152;
+        return (
+          <div
+            style={{ left: `${pt.x - Math.round(gw / 2)}px`, top: `${pt.y - Math.round(gh / 2)}px` }}
+            className="fixed pointer-events-none z-[110] rotate-[-4deg] scale-105 drop-shadow-[0_18px_28px_rgba(0,0,0,0.65)]"
+          >
+            <PlayingCard card={draggingDraw.card} size={ghostSize} selected badges={getCardBadges(draggingDraw.card)} />
+          </div>
+        );
+      })()}
 
       {/* Bashifen Last Completed Trick Popover */}
       {showLastTrick && state.gameId === 'bashifen' && state.lastCompletedTrick && (
-        <div className="fixed top-16 left-5 z-50 w-[360px] rounded-2xl salon-glass border-amber-300/45 p-4 shadow-2xl space-y-2.5">
+        <div className="fixed top-12 md:top-16 left-3 md:left-5 z-50 w-[min(360px,calc(100%-24px))] max-h-[80%] overflow-y-auto rounded-2xl salon-glass border-amber-300/45 p-3.5 md:p-4 shadow-2xl space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="font-serif-jp font-bold text-xs text-amber-200">
               上一墩回顾 · 赢家：{state.players[state.lastCompletedTrick.winnerSeat].name}
@@ -2058,7 +2179,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-[min(380px,calc(100vw-24px))] max-h-[90dvh] overflow-y-auto rounded-2xl salon-glass border-amber-300/55 p-4 md:p-5 shadow-2xl space-y-4"
+            className="w-[min(380px,calc(100%-24px))] max-h-[92%] overflow-y-auto rounded-2xl salon-glass border-amber-300/55 p-4 md:p-5 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -2166,7 +2287,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       {/* ===== ROUND OVER SETTLEMENT SCROLL ===== */}
       {state.phase === 'round_over' && state.roundResult && (
         <div className="fixed inset-0 z-[60] bg-black/72 backdrop-blur-sm flex items-center justify-center p-3 md:p-6">
-          <div className="w-full max-w-[540px] max-h-[90dvh] overflow-y-auto rounded-2xl md:rounded-3xl salon-glass border-amber-300/60 p-5 md:p-7 shadow-2xl flex flex-col items-center text-center gap-3 md:gap-4">
+          <div className="w-full max-w-[540px] max-h-[92%] overflow-y-auto rounded-2xl md:rounded-3xl salon-glass border-amber-300/60 p-5 md:p-7 shadow-2xl flex flex-col items-center text-center gap-3 md:gap-4">
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-300 via-amber-400 to-rose-400 flex items-center justify-center shadow-[0_0_32px_rgba(245,180,90,0.6)]">
               <Trophy className="w-9 h-9 text-[#1c1005]" />
             </div>
