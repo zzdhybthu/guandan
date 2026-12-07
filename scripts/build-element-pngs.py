@@ -39,34 +39,51 @@ def process_one(session, src_path: str, out_path: str) -> tuple[np.ndarray, floa
     cut_rgba = np.asarray(cut.convert("RGBA"), dtype=np.float32)
     alpha = cut_rgba[:, :, 3] / 255.0
 
-    # Rescue large detached foreground props (e.g., floating balloons + thin connecting strings)
-    # that `isnet-anime` sometimes drops when separated from the main character silhouette.
-    # Restrict hole-filling strictly to components detached from the neural character mask so
-    # enclosed background pockets (between hair strands or legs) stay 100% transparent!
+    # 1. Rescue large detached foreground props (e.g., floating balloons) that `isnet-anime`
+    #    sometimes drops when separated from the main character silhouette.
+    #    Restrict hole-filling strictly to detached components so enclosed background pockets
+    #    (between hair strands or legs) stay 100% transparent.
     dist = np.linalg.norm(arr - bg[None, None, :], axis=2)
+    conn8 = np.ones((3, 3), dtype=int)
     fg_seed = dist > 20.0
     detached_seed = fg_seed & (alpha < 0.15)
     detached_filled = ndimage.binary_fill_holes(detached_seed)
-    labeled, n_comp = ndimage.label(detached_filled)
+    labeled, n_comp = ndimage.label(detached_filled, structure=conn8)
     if n_comp > 0:
         counts = np.bincount(labeled.ravel())
         counts[0] = 0
-        # Keep only substantial detached props (>= 2000 px, ignores tiny background sparkles)
         large_ids = np.where(counts >= 2000)[0]
         if len(large_ids) > 0:
             large_mask = np.isin(labeled, large_ids)
-            # Also include thin connecting lines (e.g., balloon string) touching any large prop
-            bridge_seed = (dist > 14.0) & (alpha < 0.5)
-            bridge_lbl, _ = ndimage.label(bridge_seed)
-            touching_ids = np.unique(bridge_lbl[large_mask & (bridge_lbl > 0)])
-            if len(touching_ids) > 0:
-                rescue_hard = np.isin(bridge_lbl, touching_ids) | large_mask
-            else:
-                rescue_hard = large_mask
-            prop_dilated = ndimage.binary_dilation(rescue_hard, iterations=1)
+            prop_dilated = ndimage.binary_dilation(large_mask, iterations=1)
             edge_alpha = np.clip((dist - 8.0) / 14.0, 0.0, 1.0)
-            prop_alpha = np.where(rescue_hard, 1.0, np.where(prop_dilated, edge_alpha, 0.0))
+            prop_alpha = np.where(large_mask, 1.0, np.where(prop_dilated, edge_alpha, 0.0))
             alpha = np.maximum(alpha, prop_alpha)
+
+    # 2. Rescue thin continuous protruding strokes (e.g., balloon strings) that are
+    #    8-connected to the character or a rescued prop on flat cream paper.
+    #    Keep ONLY stroke components that actually protrude beyond the 3px perimeter of the
+    #    neural mask so we never thicken the silky anti-aliased edge around hair/legs/clothes!
+    anchor = alpha > 0.5
+    stroke_cand = (dist > 13.0) | anchor
+    stroke_lbl, _ = ndimage.label(stroke_cand, structure=conn8)
+    anchor_ids = np.unique(stroke_lbl[anchor & (stroke_lbl > 0)])
+    if len(anchor_ids) > 0:
+        all_connected = np.isin(stroke_lbl, anchor_ids) & (~anchor) & (dist > 13.0)
+        far_from_anchor = all_connected & (~ndimage.binary_dilation(anchor, iterations=3))
+        if np.any(far_from_anchor):
+            # Only keep stroke sub-components that actually extend into `far_from_anchor`
+            sub_lbl, _ = ndimage.label(all_connected, structure=conn8)
+            protruding_ids = np.unique(sub_lbl[far_from_anchor & (sub_lbl > 0)])
+            protruding_strokes = np.isin(sub_lbl, protruding_ids)
+            stroke_dilated = ndimage.binary_dilation(protruding_strokes, iterations=1)
+            stroke_edge = np.clip((dist - 7.0) / 14.0, 0.0, 1.0)
+            stroke_alpha = np.where(
+                protruding_strokes,
+                np.clip((dist - 6.0) / 12.0, 0.45, 1.0),
+                np.where(stroke_dilated, stroke_edge, 0.0),
+            )
+            alpha = np.maximum(alpha, stroke_alpha)
 
     # Clean tiny dust alpha noise (< 3%) and keep full opacity where model is confident (> 97%)
     alpha = np.where(alpha < 0.03, 0.0, alpha)
