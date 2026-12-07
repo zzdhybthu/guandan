@@ -43,6 +43,7 @@ interface SearchContext {
   aborted: boolean;
   strictExact: boolean;
   usedApprox: boolean;
+  vision: VisionMode;
   tt: Map<string, TTEntry>;
   killers: Map<number, string[]>;
 }
@@ -108,9 +109,12 @@ function selectStrategicBeam(
   const passItem = scored.find((s) => s.move.type === 'pass');
   if (passItem) add(passItem);
 
-  // 4. Always preserve top bomb / trump ruff (prevents missing critical defensive blocks!)
+  // 4. Preserve top bomb / trump ruff when following/defending, when already high-priority (endgame),
+  //    or at root beams (cap >= 12); avoid force-injecting early free-lead bombs into tiny internal beams!
   const bombItem = scored.find((s) => isBombOrRuffMove(s.move));
-  if (bombItem) add(bombItem);
+  if (bombItem && (passItem !== undefined || bombItem.order >= 45 || cap >= 12)) {
+    add(bombItem);
+  }
 
   // 5. Preserve diversity across distinct combo categories (single/pair/triple/straight/plate/tube/fh/etc.)
   const seenCats = new Set<string>(picked.map((p) => getComboCategory(p.move)));
@@ -135,19 +139,85 @@ function selectStrategicBeam(
 }
 
 /**
+ * Fast iterative single-line continuation used ONLY at the frontier of Phase-2 approximate
+ * deep search (when branching search hands off to a deep horizon rollout up to N=120).
+ * Avoids recursive call & TT overhead and returns steps taken so information-horizon
+ * blending can smoothly weight near-endgame vs far-future rollouts under partial information.
+ */
+function rolloutToDepth<TState>(
+  plugin: GamePlugin<TState>,
+  state: TState,
+  maxSteps: number,
+  rootTeam: 0 | 1,
+  ctx: SearchContext,
+): { value: number; stepsTaken: number; reachedTerminal: boolean } {
+  let cur = state;
+  let steps = 0;
+
+  while (steps < maxSteps) {
+    if (plugin.isTerminal(cur)) {
+      return { value: plugin.evaluateState(cur, rootTeam), stepsTaken: steps, reachedTerminal: true };
+    }
+    ctx.nodesSearched++;
+    if ((ctx.nodesSearched & 127) === 0 && performance.now() > ctx.deadlineMs) {
+      ctx.aborted = true;
+      return { value: plugin.evaluateState(cur, rootTeam), stepsTaken: steps, reachedTerminal: false };
+    }
+
+    const actor = plugin.getCurrentSeat(cur);
+    if (actor < 0) break;
+
+    const moves = plugin.generateLegalMoves(cur, actor);
+    if (moves.length === 0) break;
+
+    let bestMove = moves[0];
+    if (moves.length > 1) {
+      let bestOrder = plugin.scoreMoveForOrdering(cur, moves[0]);
+      for (let i = 1; i < moves.length; i++) {
+        const ord = plugin.scoreMoveForOrdering(cur, moves[i]);
+        if (ord > bestOrder) {
+          bestOrder = ord;
+          bestMove = moves[i];
+        }
+      }
+    }
+
+    cur = plugin.applyMove(cur, bestMove);
+    steps++;
+  }
+
+  return {
+    value: plugin.evaluateState(cur, rootTeam),
+    stepsTaken: steps,
+    reachedTerminal: plugin.isTerminal(cur),
+  };
+}
+
+/**
+ * Smoothly compresses extreme terminal scores (e.g. ±1250..1750) onto the tactical scale
+ * while remaining near-identity (slope 1.0 at 0) for normal midgame heuristic values!
+ * Preserves strict monotonicity (双下 > 一三游 > 一四游 > 0 > 负).
+ */
+function compressRolloutValue(raw: number): number {
+  return 480 * Math.tanh(raw / 480);
+}
+
+/**
  * Coalition Principal Variation Search (PVS Alpha-Beta) with Transposition Table
  * and Killer-Move Ordering:
  * - When `ctx.strictExact === true`: explores 100% of legal moves at EVERY node (ZERO beam pruning!)
  *   for mathematically exact N-step optimal minimax play!
- * - When `ctx.strictExact === false`: applies calibrated strategic beam narrowing that ALWAYS preserves
- *   finishing moves, `pass`, top bombs/ruffs, and combo diversity so deep N (up to N = 120) finishes
- *   inside the thinking budget without tactical blind spots.
+ * - When `ctx.strictExact === false`: uses monotonic tactical branching (never narrower for larger N!)
+ *   and hands off deep plies to a bomb-disciplined rollout blended smoothly with the minimax frontier
+ *   according to the observer's information horizon (`vision`) so fake-world terminal noise can NEVER
+ *   overpower real tactical value!
  */
 function pvsAlphaBeta<TState>(
   plugin: GamePlugin<TState>,
   state: TState,
   remainingDepth: number,
   ply: number,
+  branchPly: number,
   alpha: number,
   beta: number,
   rootTeam: 0 | 1,
@@ -169,7 +239,7 @@ function pvsAlphaBeta<TState>(
     return plugin.evaluateState(state, rootTeam);
   }
 
-  const useTT = ctx.strictExact || ply <= 10;
+  const useTT = ctx.strictExact || ply <= 8;
   const stateKey = useTT ? `${plugin.hashState(state)}:${rootTeam}` : '';
   const cached = useTT ? ctx.tt.get(stateKey) : undefined;
   if (cached && cached.depth >= remainingDepth) {
@@ -197,25 +267,47 @@ function pvsAlphaBeta<TState>(
   scored.sort((a, b) => b.order - a.order);
 
   let chosenList: Array<{ move: GameMove; key: string; order: number }>;
+  // Forced single-move nodes (e.g., 3 forced passes after a bomb!) cost ZERO branching and MUST NOT
+  // advance `branchPly`, preventing the classic 3-pass horizon effect where leading a bomb gets a
+  // free uncontested 2nd play right before the search cutoff!
+  const nextBranchPly = scored.length <= 1 ? branchPly : branchPly + 1;
+
   if (ctx.strictExact) {
     // STRICT EXACT MODE: 100% of legal moves at EVERY ply — ZERO pruning!
     chosenList = scored;
   } else {
-    // APPROXIMATE DEEP MODE: calibrated strategic beam preserving pass, bombs, finishes, and combo diversity
-    // while scaling smoothly to N = 16, 48, 120 inside the thinking budget!
+    // APPROXIMATE DEEP MODE: monotonic tactical beam keyed by real `branchPly` (never shrinks for large N!)
     let cap: number;
     if (remainingDepth <= 1) {
-      cap = ply <= 2 ? 6 : ply <= 4 ? 3 : 1;
-    } else if (ply === 1) {
-      cap = remainingDepth >= 40 ? 3 : remainingDepth >= 14 ? 4 : 6;
-    } else if (ply === 2) {
-      cap = remainingDepth >= 40 ? 2 : remainingDepth >= 14 ? 3 : 4;
-    } else if (ply <= 4) {
-      cap = remainingDepth >= 24 ? 2 : 3;
-    } else if (ply <= 6 && remainingDepth < 20) {
+      cap = branchPly <= 2 ? 6 : branchPly <= 4 ? 3 : 2;
+    } else if (branchPly === 1) {
+      cap = 5;
+    } else if (branchPly === 2) {
+      cap = 3;
+    } else if (branchPly === 3) {
+      cap = 3;
+    } else if (branchPly === 4) {
+      cap = 2;
+    } else if (branchPly === 5 && remainingDepth <= 6) {
       cap = 2;
     } else {
       cap = 1;
+    }
+
+    // At the approximate rollout frontier (branchPly >= 5 where cap collapses to 1 and branching > 1),
+    // evaluate the tactical minimax frontier AND blend smoothly with the deep rollout continuation
+    // using continuous Bellman temporal discounting (`γ^stepsTaken` scaled by `vision` certainty):
+    // - Near endgame (small stepsTaken): high rollout weight so N=120 sees deep forced wins!
+    // - Turn 1 partial-info (85 steps away on guessed hands): strong decay prevents fake-world noise
+    //   from ever drowning out real 5-ply tactical structure and bomb preservation!
+    if (cap === 1 && scored.length > 1 && remainingDepth > 1) {
+      ctx.usedApprox = true;
+      const frontierEval = plugin.evaluateState(state, rootTeam);
+      const rollout = rolloutToDepth(plugin, state, remainingDepth, rootTeam, ctx);
+      const compressed = compressRolloutValue(rollout.value);
+      const gamma = ctx.vision === 'all' ? 0.985 : ctx.vision === 'teammate' ? 0.972 : 0.962;
+      const rolloutWeight = Math.min(0.82, 0.78 * Math.pow(gamma, rollout.stepsTaken));
+      return frontierEval * (1 - rolloutWeight) + compressed * rolloutWeight;
     }
 
     if (scored.length > cap) {
@@ -240,7 +332,17 @@ function pvsAlphaBeta<TState>(
 
     let val: number;
     if (i === 0) {
-      val = pvsAlphaBeta(plugin, nextState, remainingDepth - 1, ply + 1, alpha, beta, rootTeam, ctx);
+      val = pvsAlphaBeta(
+        plugin,
+        nextState,
+        remainingDepth - 1,
+        ply + 1,
+        nextBranchPly,
+        alpha,
+        beta,
+        rootTeam,
+        ctx,
+      );
     } else {
       if (isMaxNode) {
         val = pvsAlphaBeta(
@@ -248,13 +350,24 @@ function pvsAlphaBeta<TState>(
           nextState,
           remainingDepth - 1,
           ply + 1,
+          nextBranchPly,
           alpha,
           alpha + 0.001,
           rootTeam,
           ctx,
         );
         if (!ctx.aborted && val > alpha && val < beta) {
-          val = pvsAlphaBeta(plugin, nextState, remainingDepth - 1, ply + 1, alpha, beta, rootTeam, ctx);
+          val = pvsAlphaBeta(
+            plugin,
+            nextState,
+            remainingDepth - 1,
+            ply + 1,
+            nextBranchPly,
+            alpha,
+            beta,
+            rootTeam,
+            ctx,
+          );
         }
       } else {
         val = pvsAlphaBeta(
@@ -262,13 +375,24 @@ function pvsAlphaBeta<TState>(
           nextState,
           remainingDepth - 1,
           ply + 1,
+          nextBranchPly,
           beta - 0.001,
           beta,
           rootTeam,
           ctx,
         );
         if (!ctx.aborted && val < beta && val > alpha) {
-          val = pvsAlphaBeta(plugin, nextState, remainingDepth - 1, ply + 1, alpha, beta, rootTeam, ctx);
+          val = pvsAlphaBeta(
+            plugin,
+            nextState,
+            remainingDepth - 1,
+            ply + 1,
+            nextBranchPly,
+            alpha,
+            beta,
+            rootTeam,
+            ctx,
+          );
         }
       }
     }
@@ -379,6 +503,7 @@ export function evaluateRootShard<TState>(
       aborted: false,
       strictExact: true,
       usedApprox: false,
+      vision: spec.vision,
       tt: exactTT,
       killers: new Map(),
     };
@@ -387,7 +512,7 @@ export function evaluateRootShard<TState>(
     for (const idx of activeIndices) {
       const mv = orderedRoot[idx];
       const nextWorld = plugin.applyMove(worldState, mv);
-      const val = pvsAlphaBeta(plugin, nextWorld, curDepth - 1, 1, -Infinity, Infinity, rootTeam, ctx);
+      const val = pvsAlphaBeta(plugin, nextWorld, curDepth - 1, 1, 1, -Infinity, Infinity, rootTeam, ctx);
       iterScores.push({ index: idx, score: val });
       if (ctx.aborted) break;
     }
@@ -419,27 +544,49 @@ export function evaluateRootShard<TState>(
   // Phase 2: Calibrated Approximate Deep Continuation up to targetDepth (isolated fresh approxTT per milestone!)
   const approxMilestones: number[] = [];
   if (targetDepth > achievedDepth) {
-    if (targetDepth >= 36 && achievedDepth < 12) approxMilestones.push(12);
+    if (targetDepth >= 16 && achievedDepth < 8) approxMilestones.push(8);
     approxMilestones.push(targetDepth);
   }
 
-  // If root branching is large, select strategic root candidates for deep Phase 2
-  // (ALWAYS preserving exact-scored top moves, pass, bombs, finishes, and combo diversity!)
-  const phase2RootCap = targetDepth >= 32 ? 14 : targetDepth >= 14 ? 18 : 24;
+  // CRITICAL: Under partial information (`vision !== 'all'`), EVERY determinized world MUST evaluate
+  // the EXACT SAME deterministic subset of root candidates (computed purely from observer-public `state`)!
+  // Otherwise, world-specific pruning causes catastrophic survivor bias where a bad move surviving in only
+  // 1 lucky world beats a strong move evaluated across all worlds!
+  const phase2RootCap = 18;
   let phase2Indices = activeIndices;
-  if (activeIndices.length > phase2RootCap) {
-    const scoreByIdx = new Map((lastCompleteScores ?? []).map((s) => [s.index, s.score]));
-    const scoredRoot = activeIndices.map((idx) => ({
-      move: orderedRoot[idx],
-      key: getMoveKey(orderedRoot[idx]),
-      order: scoreByIdx.has(idx)
-        ? 200 + (scoreByIdx.get(idx) ?? 0)
-        : plugin.scoreMoveForOrdering(worldState, orderedRoot[idx]),
-      idx,
-    }));
-    scoredRoot.sort((a, b) => b.order - a.order);
-    const keptKeys = new Set(selectStrategicBeam(scoredRoot, phase2RootCap).map((x) => x.key));
-    phase2Indices = scoredRoot.filter((x) => keptKeys.has(x.key)).map((x) => x.idx);
+  if (spec.rootMoveIndices.length > phase2RootCap) {
+    const baseValid = spec.rootMoveIndices.filter((idx) => Boolean(orderedRoot[idx]));
+    if (spec.vision === 'all') {
+      const scoreByIdx = new Map((lastCompleteScores ?? []).map((s) => [s.index, s.score]));
+      const scoredRoot = baseValid.map((idx) => ({
+        move: orderedRoot[idx],
+        key: getMoveKey(orderedRoot[idx]),
+        order: scoreByIdx.has(idx)
+          ? 200 + (scoreByIdx.get(idx) ?? 0)
+          : plugin.scoreMoveForOrdering(state, orderedRoot[idx]),
+        idx,
+      }));
+      scoredRoot.sort((a, b) => b.order - a.order);
+      const keptKeys = new Set(selectStrategicBeam(scoredRoot, phase2RootCap).map((x) => x.key));
+      phase2Indices = scoredRoot.filter((x) => keptKeys.has(x.key)).map((x) => x.idx);
+    } else {
+      // Deterministic shared candidate set across ALL worlds (zero hidden leakage, zero survivor bias!)
+      const publicScored = baseValid.map((idx) => ({
+        move: orderedRoot[idx],
+        key: getMoveKey(orderedRoot[idx]),
+        order: plugin.scoreMoveForOrdering(state, orderedRoot[idx]),
+        idx,
+      }));
+      publicScored.sort((a, b) => b.order - a.order);
+      const keptKeys = new Set(selectStrategicBeam(publicScored, phase2RootCap).map((x) => x.key));
+      const sharedSet = new Set(publicScored.filter((x) => keptKeys.has(x.key)).map((x) => x.idx));
+      // Order the shared set using this world's Phase-1 exact scores for optimal Alpha-Beta cutoffs
+      // while keeping the EVALUATED SET 100% identical across all worlds!
+      const scoreByIdx = new Map((lastCompleteScores ?? []).map((s) => [s.index, s.score]));
+      phase2Indices = Array.from(sharedSet).sort(
+        (a, b) => (scoreByIdx.get(b) ?? -Infinity) - (scoreByIdx.get(a) ?? -Infinity),
+      );
+    }
     usedApprox = true;
   }
 
@@ -453,6 +600,7 @@ export function evaluateRootShard<TState>(
       aborted: false,
       strictExact: false,
       usedApprox: false,
+      vision: spec.vision,
       tt: approxTT,
       killers: new Map(),
     };
@@ -461,7 +609,7 @@ export function evaluateRootShard<TState>(
     for (const idx of phase2Indices) {
       const mv = orderedRoot[idx];
       const nextWorld = plugin.applyMove(worldState, mv);
-      const val = pvsAlphaBeta(plugin, nextWorld, curDepth - 1, 1, -Infinity, Infinity, rootTeam, ctx);
+      const val = pvsAlphaBeta(plugin, nextWorld, curDepth - 1, 1, 1, -Infinity, Infinity, rootTeam, ctx);
       iterScores.push({ index: idx, score: val });
       if (ctx.aborted) break;
     }
@@ -528,8 +676,9 @@ export function solveBestMove<TState>(
     };
   }
 
-  // Use consistent multi-world belief sampling for non-omniscient visions (lower variance across hidden hands!)
-  const defaultDets = vision === 'all' ? 1 : depthN >= 24 ? 4 : 5;
+  // Scale belief world count MONOTONICALLY UP with depthN under partial information
+  // (never fewer worlds for higher N!) to strictly reduce Monte Carlo variance!
+  const defaultDets = vision === 'all' ? 1 : depthN >= 24 ? 8 : depthN >= 8 ? 6 : 5;
   const numDets = vision === 'all' ? 1 : (options.determinizationCount ?? defaultDets);
   const allIndices = orderedRoot.map((_, i) => i);
 
@@ -561,12 +710,20 @@ export function solveBestMove<TState>(
     }
   }
 
+  const maxCoverage = Math.max(1, ...counts);
   const ranked = orderedRoot.map((move, idx) => ({
     move,
     moveKey: getMoveKey(move),
+    coverage: counts[idx],
     avgScore: counts[idx] > 0 ? sums[idx] / counts[idx] : -Infinity,
   }));
-  ranked.sort((a, b) => b.avgScore - a.avgScore);
+  // Require full cross-world coverage first so partial-coverage survivor bias is impossible!
+  ranked.sort((a, b) => {
+    const aFull = a.coverage === maxCoverage ? 1 : 0;
+    const bFull = b.coverage === maxCoverage ? 1 : 0;
+    if (aFull !== bFull) return bFull - aFull;
+    return b.avgScore - a.avgScore;
+  });
 
   const chosen = ranked[0];
   return {

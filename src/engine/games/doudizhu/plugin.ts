@@ -526,18 +526,31 @@ export const DouDizhuPlugin: GamePlugin<DouDizhuState> = {
         }
         return 54;
       }
-      return 28;
+      return 32;
     }
     const combo = move.meta?.combo as DdzCombo | undefined;
     if (!combo) return 50;
-    if (move.cards && move.cards.length === state.hands[move.seat].length) return 1000;
+    const myCards = state.hands[move.seat].length;
+    if (move.cards && move.cards.length === myCards) return 1000;
 
     const myTeam = state.players[move.seat].team;
     const enemyUrgent = [0, 1, 2, 3].some(
-      (s) => state.players[s].team !== myTeam && state.hands[s].length > 0 && state.hands[s].length <= 3,
+      (s) => state.players[s].team !== myTeam && state.hands[s].length > 0 && state.hands[s].length <= 5,
     );
+    const partnerOwnsTable =
+      state.tableComboSeat !== null && state.players[state.tableComboSeat].team === myTeam;
 
-    if (combo.bombPower > 0) return (enemyUrgent ? 78 : 40) - combo.bombPower * 0.8;
+    if (combo.bombPower > 0) {
+      if (partnerOwnsTable) return -50 - combo.bombPower;
+      if (state.tableCombo === null) {
+        return myCards <= 8 ? 46 - combo.bombPower * 0.8 : 10 - combo.bombPower;
+      }
+      if (enemyUrgent) return 78 - combo.bombPower * 0.8;
+      if (myCards <= 9 && (state.tableCombo.cardCount >= 5 || state.tableCombo.mainValue >= 15)) {
+        return 38 - combo.bombPower * 0.8;
+      }
+      return 18 - combo.bombPower * 0.8;
+    }
     if (state.tableCombo === null) return 64 + combo.cardCount * 6 - combo.mainValue * 1.4;
     if (enemyUrgent && combo.type === 'single') return 74 + combo.mainValue * 1.2;
     return 72 - combo.mainValue * 1.8 + combo.cardCount * 3;

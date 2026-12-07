@@ -121,11 +121,13 @@ class ParallelAIClient {
       throw new Error('Unexpected worker response');
     }
 
-    // Parallel Multi-Core Fan-out (10s thinking ceiling: exact first, approximate fallback for huge N up to 120)
+    // Parallel Multi-Core Fan-out (10s thinking ceiling: exact first, calibrated approximate deep search)
+    // Scale determinization worlds MONOTONICALLY UP with depthN under partial information!
     const totalBudgetMs =
       options.timeBudgetMs ?? (depthN >= 48 ? 9200 : depthN >= 16 ? 7800 : depthN >= 6 ? 5200 : 3200);
+    const defaultDets = depthN >= 32 ? 12 : depthN >= 12 ? 8 : 6;
     const numDets =
-      vision === 'all' ? 1 : (options.determinizationCount ?? (depthN >= 24 ? 4 : 6));
+      vision === 'all' ? 1 : (options.determinizationCount ?? defaultDets);
 
     const workers = this.ensurePool(this.getTargetPoolSize());
     const numWorkers = workers.length;
@@ -202,12 +204,20 @@ class ParallelAIClient {
       }
     }
 
+    const maxCoverage = Math.max(1, ...counts);
     const ranked = orderedRoot.map((move, idx) => ({
       move,
       moveKey: getMoveKey(move),
+      coverage: counts[idx],
       avgScore: counts[idx] > 0 ? sums[idx] / counts[idx] : -Infinity,
     }));
-    ranked.sort((a, b) => b.avgScore - a.avgScore);
+    // Require full cross-world coverage first so partial-coverage survivor bias is impossible!
+    ranked.sort((a, b) => {
+      const aFull = a.coverage === maxCoverage ? 1 : 0;
+      const bFull = b.coverage === maxCoverage ? 1 : 0;
+      if (aFull !== bFull) return bFull - aFull;
+      return b.avgScore - a.avgScore;
+    });
 
     const chosen = ranked[0];
     return {

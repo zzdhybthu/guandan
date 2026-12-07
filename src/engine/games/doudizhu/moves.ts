@@ -249,7 +249,7 @@ export function evaluateDdzHand(hand: readonly Card[]): number {
   const sj = rem.get(16) ?? 0;
   const bj = rem.get(17) ?? 0;
   if (sj === 2 && bj === 2) {
-    control += 56;
+    control += 92;
     turns += 1;
   } else {
     control += bj * 15 + sj * 10;
@@ -259,10 +259,10 @@ export function evaluateDdzHand(hand: readonly Card[]): number {
   rem.delete(16);
   rem.delete(17);
 
-  // 2. Extract 4..8-card Bombs
+  // 2. Extract 4..8-card Bombs (calibrated to protect bombs in early/midgame while spending to finish/block!)
   for (const [s, cnt] of Array.from(rem.entries())) {
     if (cnt >= 4) {
-      control += 24 + (cnt - 4) * 14 + (s - 3) * 0.55;
+      control += 44 + (cnt - 4) * 18 + (s - 3) * 0.7;
       turns += 1;
       rem.delete(s);
     }

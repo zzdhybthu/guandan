@@ -750,25 +750,41 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
         }
         return 55;
       }
-      return 28;
+      return 32;
     }
 
     const combo = move.meta?.combo as GuandanCombo | undefined;
     if (!combo) return 50;
 
+    const myCards = state.hands[move.seat].length;
     // Immediate finish move is top priority!
-    if (move.cards && move.cards.length === state.hands[move.seat].length) {
+    if (move.cards && move.cards.length === myCards) {
       return 1000;
     }
 
-    // Check if an opponent is dangerously close to finishing (<= 3 cards)
+    // Check if an opponent is dangerously close to finishing (<= 5 cards)
     const enemyUrgent = [0, 1, 2, 3].some(
-      (s) => s % 2 !== move.seat % 2 && state.hands[s].length > 0 && state.hands[s].length <= 3,
+      (s) => s % 2 !== move.seat % 2 && state.hands[s].length > 0 && state.hands[s].length <= 5,
     );
+    const partnerOwnsTable =
+      state.tableComboSeat !== null && state.tableComboSeat % 2 === move.seat % 2;
 
     if (combo.bombPower > 0) {
-      // Bombs are much higher priority when stopping an imminent enemy win!
-      return (enemyUrgent ? 78 : 42) - combo.bombPower * 0.8;
+      // Never bomb your own teammate unless finishing (handled above)!
+      if (partnerOwnsTable) return -50 - combo.bombPower;
+      // On a free lead, NEVER waste a bomb early — only consider in endgame sprint (<= 8 cards)!
+      if (state.tableCombo === null) {
+        return myCards <= 8 ? 46 - combo.bombPower * 0.8 : 10 - combo.bombPower;
+      }
+      // Following an opponent: prioritize bombs ONLY to stop an urgent enemy or close out an endgame!
+      if (enemyUrgent) {
+        return 78 - combo.bombPower * 0.8;
+      }
+      if (myCards <= 9 && (state.tableCombo.cardCount >= 5 || state.tableCombo.mainValue >= 13)) {
+        return 38 - combo.bombPower * 0.8;
+      }
+      // Early/midgame non-urgent follow: strictly BELOW `pass` (32) so rollouts preserve bombs!
+      return 18 - combo.bombPower * 0.8;
     }
 
     // Free lead: prefer multi-card low-to-mid combos (shedding straights/plates/tubes/full-houses cleanly)

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { Card, GameConfig, Rank, Suit } from '../core/types';
 import { GameMove, GamePlugin } from '../core/registry';
-import { getMoveKey, getOrderedRootMoves, solveBestMove } from '../ai/solver';
+import { evaluateRootShard, getMoveKey, getOrderedRootMoves, solveBestMove } from '../ai/solver';
+import { createDeck, createFastRng } from '../core/random';
+import { createEmptyCardMemory } from '../core/memory';
 import { GuandanPlugin, finalizeGuandanDeal } from '../games/guandan/plugin';
 import { evaluateGuandanHand, generateGuandanCombos } from '../games/guandan/moves';
 import { analyzeGuandanCombo } from '../games/guandan/rules';
@@ -481,4 +483,98 @@ describe('Proof 3: Complete Combo Coverage, Structural Evaluation & Tactical Cor
     expect(buryRes.move.type).toBe('bury');
     expect(buryRes.move.cards!.length).toBe(8);
   });
+
+  it('N=120 with vision=none NEVER wastes 5-of-a-kind bomb or Straight Flush on Turn 1, and evaluates identical root sets across worlds', () => {
+    const base = dealGuandanFully(makeTestConfig('guandan'));
+    const rng = createFastRng(1000);
+    const deck = createDeck(2);
+    for (let i = deck.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+    const fives = deck.filter((c) => c.rank === 5).slice(0, 5);
+    const fiveIds = new Set(fives.map((c) => c.id));
+    const rest = deck.filter((c) => !fiveIds.has(c.id));
+
+    const openingState: GuandanState = {
+      ...base,
+      phase: 'playing',
+      currentLevel: 2,
+      starterSeat: 0,
+      currentTurnSeat: 0,
+      tableCombo: null,
+      tableComboSeat: null,
+      hands: [
+        [...fives, ...rest.slice(0, 22)],
+        rest.slice(22, 49),
+        rest.slice(49, 76),
+        rest.slice(76, 103),
+      ],
+      memory: {
+        ...createEmptyCardMemory(2, 4),
+        remainingCountsBySeat: { 0: 27, 1: 27, 2: 27, 3: 27 },
+      },
+    };
+
+    // 1. Verify ZERO cross-world survivor bias: two different determinization worlds evaluate the EXACT same root move set!
+    const orderedRoot = getOrderedRootMoves(GuandanPlugin, openingState, 0);
+    const allIdx = orderedRoot.map((_, i) => i);
+    const shardA = evaluateRootShard(GuandanPlugin, openingState, 0, {
+      worldSeed: 101,
+      rootMoveIndices: allIdx,
+      depthN: 120,
+      vision: 'none',
+      timeBudgetMs: 900,
+    });
+    const shardB = evaluateRootShard(GuandanPlugin, openingState, 0, {
+      worldSeed: 202,
+      rootMoveIndices: allIdx,
+      depthN: 120,
+      vision: 'none',
+      timeBudgetMs: 900,
+    });
+    const setA = shardA.scoresByIndex.map((x) => x.index).sort((a, b) => a - b);
+    const setB = shardB.scoresByIndex.map((x) => x.index).sort((a, b) => a - b);
+    expect(setA).toEqual(setB);
+
+    // 2. Verify Turn-1 bomb discipline at full N=120 with vision='none': MUST NOT lead 5-bomb or Straight Flush!
+    const res120 = solveBestMove(GuandanPlugin, openingState, 0, {
+      depthN: 120,
+      vision: 'none',
+      determinizationCount: 3,
+      timeBudgetMs: 8500,
+      baseSeed: 700,
+    });
+    expect(res120.stats.achievedDepth).toBe(120);
+    const chosenCombo = res120.move.meta?.combo as { bombPower?: number } | undefined;
+    expect(chosenCombo?.bombPower ?? 0).toBe(0);
+
+    // 3. Verify endgame bomb trigger is STILL 100% preserved: when holding 5x5 + 1 single and enemy has 1 card left,
+    //    seat 0 MUST drop the 5x5 bomb to block enemy and finish immediately!
+    const tableKing = analyzeGuandanCombo([mkCard('spade', 13, 1)], 2)[0];
+    const endgameBombState: GuandanState = {
+      ...base,
+      phase: 'playing',
+      currentLevel: 2,
+      currentTurnSeat: 0,
+      tableCombo: tableKing,
+      tableComboSeat: 1,
+      hands: [
+        [
+          mkCard('spade', 5, 0), mkCard('heart', 5, 0), mkCard('club', 5, 0),
+          mkCard('diamond', 5, 0), mkCard('spade', 5, 1), mkCard('club', 3, 0),
+        ],
+        [mkCard('diamond', 4, 0)], // Enemy will finish next turn if not blocked!
+        [mkCard('heart', 7, 0), mkCard('club', 8, 0), mkCard('diamond', 9, 0)],
+        [mkCard('spade', 7, 1), mkCard('heart', 8, 1), mkCard('club', 9, 1)],
+      ],
+    };
+    const resEndgame = solveBestMove(GuandanPlugin, endgameBombState, 0, {
+      depthN: 8,
+      vision: 'all',
+      timeBudgetMs: 3000,
+    });
+    const endCombo = resEndgame.move.meta?.combo as { bombPower?: number } | undefined;
+    expect(endCombo?.bombPower ?? 0).toBeGreaterThanOrEqual(5);
+  }, 20000);
 });

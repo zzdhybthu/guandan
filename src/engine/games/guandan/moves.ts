@@ -290,20 +290,20 @@ export function evaluateGuandanHand(hand: readonly Card[], level: Rank): number 
   let controlBonus = 0;
   let turns = 0;
 
-  // 1. Four Kings (天王炸)
+  // 1. Four Kings (天王炸) — unconditional ultimate trump control
   if (sj === 2 && bj === 2) {
-    controlBonus += 54;
+    controlBonus += 92;
     turns += 1;
     sj = 0;
     bj = 0;
   } else {
-    controlBonus += bj * 14.5 + sj * 9.5;
+    controlBonus += bj * 15 + sj * 10;
     if (bj > 0) turns += 1;
     if (sj > 0) turns += 1;
   }
 
-  // 2. Wildcards (逢人配) — huge control & flexibility
-  controlBonus += wilds * 18;
+  // 2. Wildcards (逢人配) — huge control & bomb-upgrade flexibility
+  controlBonus += wilds * 24;
 
   // Working copy of remaining counts for greedy structural extraction
   const rem = new Map<Rank, number>(counts);
@@ -325,20 +325,21 @@ export function evaluateGuandanHand(hand: readonly Card[], level: Rank): number 
             rm.set(r, (rm.get(r) ?? 1) - 1);
             dec(r, 1);
           }
-          controlBonus += 30 + win.high * 0.4;
+          controlBonus += 64 + win.high * 0.5;
           turns += 1;
         }
       }
     }
   }
 
-  // 4. Extract Natural Bombs (4..8 of a kind)
+  // 4. Extract Natural Bombs (4..8 of a kind) — calibrated so keeping a bomb dominates
+  //    early free-lead tempo (+16), while finishing (+430) or blocking urgent enemy (+220) dominates keeping!
   let levelCardCount = 0;
   for (const [r, cnt] of Array.from(rem.entries())) {
     if (r === level) levelCardCount = cnt;
     if (cnt >= 4) {
       const str = getGuandanRankStrength(r, level);
-      controlBonus += 20 + (cnt - 4) * 14 + str * 0.65;
+      controlBonus += 42 + (cnt - 4) * 18 + str * 0.8;
       turns += 1;
       rem.delete(r);
     }
@@ -412,7 +413,7 @@ export function evaluateGuandanHand(hand: readonly Card[], level: Rank): number 
   turns += triples + (pairs - fullHouses) + singles;
 
   // Wildcards can upgrade a triple into a bomb or absorb a weak turn
-  const nearBombBonus = wilds > 0 && triples > 0 ? Math.min(wilds, triples) * 8 : 0;
+  const nearBombBonus = wilds > 0 && triples > 0 ? Math.min(wilds, triples) * 12 : 0;
   turns = Math.max(1, turns - wilds * 0.85);
 
   // Score favors fewer turns, fewer remaining cards, intact structures, and higher control
