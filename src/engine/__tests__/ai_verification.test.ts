@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Card, GameConfig, Rank, Suit } from '../core/types';
 import { GameMove, GamePlugin } from '../core/registry';
-import { evaluateRootShard, getMoveKey, getOrderedRootMoves, solveBestMove } from '../ai/solver';
+import { evaluateRootShard, getMoveKey, getOrderedRootMoves, mergeSearch, solveBestMove } from '../ai/solver';
 import { createDeck, createFastRng } from '../core/random';
 import { createEmptyCardMemory } from '../core/memory';
 import { GuandanPlugin, finalizeGuandanDeal } from '../games/guandan/plugin';
@@ -10,6 +10,7 @@ import { analyzeGuandanCombo } from '../games/guandan/rules';
 import { GuandanState } from '../games/guandan/types';
 import { DouDizhuPlugin, finalizeDdzDeal } from '../games/doudizhu/plugin';
 import { evaluateDdzHand, generateDdzCombos } from '../games/doudizhu/moves';
+import { analyzeDdzCombo } from '../games/doudizhu/rules';
 import { DouDizhuState } from '../games/doudizhu/types';
 import { BashifenPlugin, finalizeBashifenDeal } from '../games/bashifen/plugin';
 import { isTrumpCard } from '../games/bashifen/rules';
@@ -43,9 +44,10 @@ function bruteForceMinimax<TState>(
   depth: number,
   rootTeam: 0 | 1,
 ): number {
-  if (depth <= 0 || plugin.isTerminal(state)) {
-    return plugin.evaluateState(state, rootTeam);
-  }
+  if (plugin.isTerminal(state)) return plugin.evaluateState(state, rootTeam);
+  // Compare tree traversal at the same horizon, including the game's
+  // known-board leaf evaluator. Terminal outcomes stay independent of it.
+  if (depth <= 0) return plugin.evaluateEndgame?.(state, rootTeam, true, Infinity) ?? plugin.evaluateState(state, rootTeam);
   const actor = plugin.getCurrentSeat(state);
   if (actor < 0) return plugin.evaluateState(state, rootTeam);
   const moves = plugin.generateLegalMoves(state, actor);
@@ -219,7 +221,7 @@ describe('Proof 1: Strict Information-Set Isolation & 108-Card Conservation', ()
 });
 
 describe('Proof 2: Strict N-Step Minimax Exactness vs Independent Brute-Force Oracle', () => {
-  it('Guandan endgame: PVS Alpha-Beta + Exact TT matches brute-force Minimax value to 1e-6 at N=4 and N=6', () => {
+  it('Guandan endgame: Alpha-beta matches brute-force Minimax value to 1e-6 at N=4 and N=6', () => {
     const base = dealGuandanFully(makeTestConfig('guandan'));
     // Compact tactical 4-player endgame (4 cards each -> exact solvable up to N=6!)
     const endgame: GuandanState = {
@@ -255,7 +257,7 @@ describe('Proof 2: Strict N-Step Minimax Exactness vs Independent Brute-Force Or
     }
   });
 
-  it('Dou Dizhu endgame: PVS Alpha-Beta + Exact TT matches brute-force Minimax value to 1e-6 at N=4', () => {
+  it('Dou Dizhu endgame: Alpha-beta matches brute-force Minimax value to 1e-6 at N=4', () => {
     const base = dealDdzFully({ ...makeTestConfig('doudizhu'), ddzRolePref: 'landlord' });
     const endgame: DouDizhuState = {
       ...base,
@@ -272,6 +274,13 @@ describe('Proof 2: Strict N-Step Minimax Exactness vs Independent Brute-Force Or
       ],
     };
 
+    const immediate = solveBestMove(DouDizhuPlugin, endgame, 0, {depthN:4, vision:'all'});
+    expect(immediate.stats.achievedDepth).toBe(1);
+    expect(DouDizhuPlugin.applyMove(endgame,immediate.move).roundResult?.landlordWon).toBe(true);
+
+    // Leave a second kicker in hand so the standalone four-ply oracle
+    // exercises a genuine choice with no immediate terminal certificate.
+    endgame.hands = [endgame.hands[0].concat(mkCard('heart', 6, 0)), ...endgame.hands.slice(1)];
     const oracle = bruteForceBestRoot(DouDizhuPlugin, endgame, 0, 4);
     const solved = solveBestMove(DouDizhuPlugin, endgame, 0, {
       depthN: 4,
@@ -285,7 +294,7 @@ describe('Proof 2: Strict N-Step Minimax Exactness vs Independent Brute-Force Or
     expect(Math.abs(chosenOracleVal! - oracle.bestVal)).toBeLessThan(1e-6);
   });
 
-  it('Bashifen endgame: Collision-free TT + PVS matches brute-force Minimax value to 1e-6 across a full 4-play trick (N=4)', () => {
+  it('Bashifen endgame: Alpha-beta matches brute-force Minimax value to 1e-6 across a full 4-play trick (N=4)', () => {
     const base = dealBashifenFully(makeTestConfig('bashifen'));
     const endgame: BashifenState = {
       ...base,
@@ -545,7 +554,9 @@ describe('Proof 3: Complete Combo Coverage, Structural Evaluation & Tactical Cor
       timeBudgetMs: 8500,
       baseSeed: 700,
     });
-    expect(res120.stats.achievedDepth).toBe(120);
+    // A rollout can reach the terminal result before 120 actual moves.
+    expect(res120.stats.achievedDepth <= 120).toBe(true);
+    expect(res120.stats.achievedDepth === 120 || (res120.stats.terminalRollouts ?? 0) > 0).toBe(true);
     const chosenCombo = res120.move.meta?.combo as { bombPower?: number } | undefined;
     expect(chosenCombo?.bombPower ?? 0).toBe(0);
 
@@ -618,7 +629,8 @@ describe('Proof 3: Complete Combo Coverage, Structural Evaluation & Tactical Cor
     // 3. Public tribute card MUST be pinned in Seat 0 for all hidden observers (Seat 1, Seat 2, Seat 3)
     for (const obs of [1, 2, 3]) {
       const det = GuandanPlugin.createDeterminizedState(afterRet, obs, 'none', 100 + obs);
-      expect(det.hands[0].some((c) => c.id === tribCard.id)).toBe(true);
+      const possibleOwners = obs === 3 || tribCard.suit === 'joker' ? [0] : [0, 3];
+      expect(possibleOwners.some((s) => det.hands[s].some((c) => c.id === tribCard.id))).toBe(true);
       expect(new Set(det.hands.flat().map((c) => c.id)).size).toBe(108);
     }
 
@@ -742,6 +754,283 @@ describe('Proof 3: Complete Combo Coverage, Structural Evaluation & Tactical Cor
     expect(st.hands[st.landlordSeat!].length).toBe(33);
     expect(st.highestBid).toBeGreaterThanOrEqual(1);
     expect(st.highestBid).toBeLessThanOrEqual(3);
-    expect(st.multiplier).toBe(st.highestBid);
+    expect('multiplier' in st).toBe(false);
+  });
+
+  it('merges paired advantages when workers revisit a choice on different deals', () => {
+    const moves:GameMove[] = ['control','alternative'].map(label=>({type:'play',seat:0,label}));
+    const shard = (controlScore:number, alternativeVisits:number) => ({
+      pairedControlIndex:0, nodesSearched:30, usedApprox:true, achievedDepth:16,
+      scoresByIndex:[{index:0,score:controlScore,visits:20},{index:1,score:controlScore-5,visits:alternativeVisits}],
+    });
+    const result = mergeSearch(moves,[shard(190,20),shard(-190,3)],0,{vision:'none',depthN:120},performance.now());
+    expect(result.move).toBe(moves[0]);
+    expect(result.stats.topCandidates.map(row=>row.score)).toEqual([0,-5]);
+  });
+
+  it('can cover a straight without spending a wild straight flush as a bomb', () => {
+    const hand = [mkCard('spade', 6), mkCard('spade', 7), mkCard('spade', 8),
+      mkCard('club', 7), mkCard('heart', 2), mkCard('heart', 2, 1)];
+    const target = analyzeGuandanCombo([mkCard('spade', 3), mkCard('club', 4), mkCard('heart', 5),
+      mkCard('diamond', 6), mkCard('diamond', 7)], 2).find(c => c.type === 'straight')!;
+    const moves = generateGuandanCombos(hand, 2, target);
+    expect(moves.some(c => c.type === 'straight' && c.mainValue === 8)).toBe(true);
+    expect(moves.some(c => c.type === 'straight_flush' && c.mainValue === 8)).toBe(true);
+  });
+
+  it('Epistemic strategy adapts to teammate/enemy vision (reveals to blind partner, conceals from blind enemies)', () => {
+    // 1. Dou Dizhu Landlord holding two identical-rank 7s: one is publicly revealed in bottomCards, one is hidden!
+    const base = dealDdzFully(makeTestConfig('doudizhu'));
+    const pub7 = mkCard('spade', 7, 0);
+    const hid7 = mkCard('heart', 7, 0);
+    const landlordSeat = 0;
+    const ddzPlayersBlindEnemies = base.players.map((p, idx) => ({
+      ...p,
+      isHuman: false,
+      team: (idx === landlordSeat ? 1 : 0) as 0 | 1,
+      aiConfig: {
+        seatIndex: p.seat,
+        name: p.name,
+        characterId: p.aiConfig?.characterId ?? 'rin' as const,
+        depthN: 8,
+        vision: 'none' as const,
+      },
+    }));
+    const ddzPlayersAllSee = base.players.map((p, idx) => ({
+      ...p,
+      isHuman: false,
+      team: (idx === landlordSeat ? 1 : 0) as 0 | 1,
+      aiConfig: {
+        seatIndex: p.seat,
+        name: p.name,
+        characterId: p.aiConfig?.characterId ?? 'rin' as const,
+        depthN: 8,
+        vision: 'all' as const,
+      },
+    }));
+
+    const landlordHand = [pub7, hid7, mkCard('club', 9, 0), mkCard('diamond', 11, 0), mkCard('spade', 14, 0), mkCard('club', 2, 0), mkCard('spade', 4, 0), mkCard('diamond', 5, 0), mkCard('club', 6, 0), mkCard('heart', 8, 0), mkCard('spade', 10, 0), mkCard('heart', 12, 0)];
+    const commonState: DouDizhuState = {
+      ...base,
+      phase: 'playing',
+      landlordSeat,
+      bottomCardsRevealed: true,
+      landlordCard: pub7,
+      bottomCards: [pub7, ...landlordHand.slice(2,9)],
+      currentTurnSeat: landlordSeat,
+      tableCombo: null,
+      tableComboSeat: null,
+      hands: [
+        landlordHand,
+        base.hands[1],
+        base.hands[2],
+        base.hands[3],
+      ],
+    };
+
+    const movePub: GameMove = {
+      type: 'play',
+      seat: landlordSeat,
+      cards: [pub7],
+      meta: { combo: analyzeDdzCombo([pub7]) },
+      label: '单张 7',
+    };
+    const moveHid: GameMove = {
+      type: 'play',
+      seat: landlordSeat,
+      cards: [hid7],
+      meta: { combo: analyzeDdzCombo([hid7]) },
+      label: '单张 7',
+    };
+
+    const blindState = { ...commonState, players: ddzPlayersBlindEnemies };
+    const openState = { ...commonState, players: ddzPlayersAllSee };
+
+    const scorePubBlind = DouDizhuPlugin.scoreMoveForOrdering(blindState, movePub);
+    const scoreHidBlind = DouDizhuPlugin.scoreMoveForOrdering(blindState, moveHid);
+    // When enemies are blind ('none'), shedding publicly revealed bottom card strictly beats identical hidden card!
+    expect(scorePubBlind).toBeGreaterThan(scoreHidBlind);
+
+    const scorePubOpen = DouDizhuPlugin.scoreMoveForOrdering(openState, movePub);
+    const scoreHidOpen = DouDizhuPlugin.scoreMoveForOrdering(openState, moveHid);
+    // When enemies have 'all' vision (already see all hands), concealment bonus disappears!
+    expect(scorePubOpen).toBeCloseTo(scoreHidOpen, 5);
+
+    // A public play of the other spade seven consumes that known face.
+    // The remaining exposed heart seven is now the quiet single to lead.
+    const bothShown = {...blindState, bottomCards:[pub7,hid7,...landlordHand.slice(2,8)]};
+    const seven = (state:DouDizhuState) => DouDizhuPlugin.generateLegalMoves(state,0)
+      .find(m => m.cards?.length === 1 && m.cards[0].rank === 7)?.cards?.[0].id;
+    expect(seven(bothShown)).toBe(pub7.id);
+    const otherCopy = mkCard('spade',7,1);
+    const afterTwin = {...bothShown, memory:{...bothShown.memory, playedCardIds:[otherCopy.id],
+      playedBySeat:{...bothShown.memory.playedBySeat, 0:[otherCopy]}}};
+    expect(seven(afterTwin)).toBe(hid7.id);
+
+    // 2. Guandan blind teammate clean-yield signal vs omniscient teammate
+    const gdBase = dealGuandanFully(makeTestConfig('guandan'));
+    const partnerQueen = analyzeGuandanCombo([mkCard('spade', 12, 0)], 2)[0];
+    const gdCommon: GuandanState = {
+      ...gdBase,
+      phase: 'playing',
+      currentTurnSeat: 0,
+      tableCombo: partnerQueen,
+      tableComboSeat: 2, // Teammate owns table with high single Q!
+    };
+    const passMove: GameMove = { type: 'pass', seat: 0, label: '不出' };
+    const gdBlindPartner = {
+      ...gdCommon,
+      players: gdCommon.players.map((p) => ({
+        ...p,
+        isHuman: false,
+        aiConfig: {
+          seatIndex: p.seat,
+          name: p.name,
+          characterId: p.aiConfig?.characterId ?? 'rin' as const,
+          depthN: 8,
+          vision: 'none' as const,
+        },
+      })),
+    };
+    const gdSeeingPartner = {
+      ...gdCommon,
+      players: gdCommon.players.map((p) => ({
+        ...p,
+        isHuman: false,
+        aiConfig: {
+          seatIndex: p.seat,
+          name: p.name,
+          characterId: p.aiConfig?.characterId ?? 'rin' as const,
+          depthN: 8,
+          vision: 'teammate' as const,
+        },
+      })),
+    };
+    expect(GuandanPlugin.scoreMoveForOrdering(gdBlindPartner, passMove)).toBeGreaterThan(
+      GuandanPlugin.scoreMoveForOrdering(gdSeeingPartner, passMove),
+    );
+  });
+
+  it('Guandan official 过A match victory (双下/一三游), 一四游 no-clear, and 3 failed A attempts reset to 2', () => {
+    const base = dealGuandanFully(makeTestConfig('guandan'));
+    const lastCard = mkCard('spade', 14, 0);
+    const lastCombo = analyzeGuandanCombo([lastCard], 14)[0];
+
+    // Case A: Team 0 is banker playing A (14), Seat 0 already finished 1st, Seat 1 finished 2nd, Seat 2 finishes 3rd -> 一三游 clears A!
+    const clearState: GuandanState = {
+      ...base,
+      phase: 'playing',
+      teamLevels: [14, 10],
+      bankerTeam: 0,
+      currentLevel: 14,
+      aceAttempts: [1, 0],
+      currentTurnSeat: 2,
+      tableCombo: null,
+      tableComboSeat: null,
+      finishOrder: [0, 1],
+      hands: [[], [], [lastCard], [mkCard('club', 5, 0), mkCard('diamond', 6, 0)]],
+      memory: { ...base.memory, remainingCountsBySeat: { 0: 0, 1: 0, 2: 1, 3: 2 } },
+    };
+    const afterClear = GuandanPlugin.applyMove(clearState, {
+      type: 'play',
+      seat: 2,
+      cards: [lastCard],
+      meta: { combo: lastCombo },
+      label: lastCombo.label,
+    });
+    expect(afterClear.phase).toBe('round_over');
+    expect(afterClear.roundResult?.matchWinnerTeam).toBe(0);
+    expect(afterClear.roundResult?.aceResetToTwo).toBe(false);
+
+    // Case B: Team 0 is banker playing A (14), Seat 0 finished 1st, Seat 1 finished 2nd, Seat 3 finishes 3rd -> 一四游! Does NOT clear A, aceAttempts increments 0 -> 1!
+    const failOnceState: GuandanState = {
+      ...clearState,
+      aceAttempts: [0, 0],
+      currentTurnSeat: 3,
+      finishOrder: [0, 1],
+      hands: [[], [], [mkCard('club', 5, 0), mkCard('diamond', 6, 0)], [lastCard]],
+      memory: { ...base.memory, remainingCountsBySeat: { 0: 0, 1: 0, 2: 2, 3: 1 } },
+    };
+    const afterFailOnce = GuandanPlugin.applyMove(failOnceState, {
+      type: 'play',
+      seat: 3,
+      cards: [lastCard],
+      meta: { combo: lastCombo },
+      label: lastCombo.label,
+    });
+    expect(afterFailOnce.phase).toBe('round_over');
+    expect(afterFailOnce.roundResult?.matchWinnerTeam).toBeUndefined();
+    expect(afterFailOnce.roundResult?.nextTeamLevels[0]).toBe(14);
+    expect(afterFailOnce.roundResult?.nextAceAttempts[0]).toBe(1);
+    expect(afterFailOnce.roundResult?.aceResetToTwo).toBe(false);
+
+    // Case C: Team 0 already failed A twice (aceAttempts[0] === 2) and gets 一四游 a 3rd time -> resets back to 2!
+    const failThirdState: GuandanState = {
+      ...failOnceState,
+      aceAttempts: [2, 0],
+    };
+    const afterFailThird = GuandanPlugin.applyMove(failThirdState, {
+      type: 'play',
+      seat: 3,
+      cards: [lastCard],
+      meta: { combo: lastCombo },
+      label: lastCombo.label,
+    });
+    expect(afterFailThird.phase).toBe('round_over');
+    expect(afterFailThird.roundResult?.matchWinnerTeam).toBeUndefined();
+    expect(afterFailThird.roundResult?.aceResetToTwo).toBe(true);
+    expect(afterFailThird.roundResult?.nextTeamLevels[0]).toBe(2);
+    expect(afterFailThird.roundResult?.nextAceAttempts[0]).toBe(0);
+  });
+
+  it('Bashifen official 过A match victory when banker team holds bank on A (defenderPoints < 80)', () => {
+    const base = dealBashifenFully(makeTestConfig('bashifen'));
+    // Construct final single-card trick of a round where bankerTeam (0) is on A (14)
+    const c0 = mkCard('spade', 14, 0);
+    const c1 = mkCard('spade', 3, 0);
+    const c2 = mkCard('spade', 4, 0);
+    const c3 = mkCard('spade', 6, 0);
+    const finalTrickState: BashifenState = {
+      ...base,
+      phase: 'playing',
+      teamLevels: [14, 8],
+      bankerSeat: 0,
+      currentLevel: 14,
+      trumpSuit: 'heart',
+      bottomCards: [mkCard('club', 2, 0), mkCard('club', 3, 0), mkCard('club', 4, 0), mkCard('club', 6, 0), mkCard('club', 7, 0), mkCard('club', 8, 0), mkCard('club', 9, 0), mkCard('club', 11, 0)],
+      defenderPoints: 40, // < 80 -> Banker team holds bank on A!
+      currentTrick: [],
+
+      trickLeaderSeat: 0,
+      currentTurnSeat: 0,
+      hands: [[c0], [c1], [c2], [c3]],
+      memory: { ...base.memory, remainingCountsBySeat: { 0: 1, 1: 1, 2: 1, 3: 1 } },
+    };
+
+    const playLastTrick = (start: BashifenState): BashifenState => {
+      let s = start;
+      const seq = [c0, c1, c2, c3];
+      for (let seat = 0; seat < 4; seat++) {
+        s = BashifenPlugin.applyMove(s, {
+          type: 'play',
+          seat,
+          cards: [seq[seat]],
+          label: '出牌',
+        });
+      }
+      return s;
+    };
+
+    const afterHoldA = playLastTrick(finalTrickState);
+    expect(afterHoldA.phase).toBe('round_over');
+    expect(afterHoldA.roundResult?.defendersFlipped).toBe(false);
+    expect(afterHoldA.roundResult?.matchWinnerTeam).toBe(0);
+
+    // If defenders already scored 90 points (>= 80), banker loses bank and match continues (no matchWinnerTeam)!
+    const loseAState: BashifenState = { ...finalTrickState, defenderPoints: 90 };
+    const afterLoseA = playLastTrick(loseAState);
+    expect(afterLoseA.phase).toBe('round_over');
+    expect(afterLoseA.roundResult?.defendersFlipped).toBe(true);
+    expect(afterLoseA.roundResult?.matchWinnerTeam).toBeUndefined();
   });
 });

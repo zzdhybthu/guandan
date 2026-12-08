@@ -95,6 +95,21 @@ export function analyzeGuandanCombo(cards: readonly Card[], level: Rank): Guanda
   const n = cards.length;
   if (n === 0) return [];
 
+  // 1. Single
+  if (n === 1) {
+    const c = cards[0];
+    const str = getGuandanRankStrength(c.rank, level);
+    return [{
+      type: 'single',
+      mainValue: str,
+      bombPower: 0,
+      cardCount: 1,
+      cards: cards.slice(),
+      label: `单张 ${RANK_LABELS[c.rank]}`,
+      interpretationKey: `single:${c.rank}`,
+    }];
+  }
+
   const wilds = cards.filter((c) => isGuandanWildcard(c, level));
   const normals = cards.filter((c) => !isGuandanWildcard(c, level));
   const w = wilds.length;
@@ -109,22 +124,6 @@ export function analyzeGuandanCombo(cards: readonly Card[], level: Rank): Guanda
       results.push(combo);
     }
   };
-
-  // 1. Single
-  if (n === 1) {
-    const c = cards[0];
-    const str = getGuandanRankStrength(c.rank, level);
-    push({
-      type: 'single',
-      mainValue: str,
-      bombPower: 0,
-      cardCount: 1,
-      cards: cards.slice(),
-      label: `单张 ${RANK_LABELS[c.rank]}`,
-      interpretationKey: `single:${c.rank}`,
-    });
-    return results;
-  }
 
   // 2. Four Kings (天王炸: 2 Small Jokers + 2 Big Jokers, wildcards CANNOT be jokers)
   if (n === 4 && w === 0) {

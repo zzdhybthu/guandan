@@ -1,3 +1,4 @@
+import { preloadTractorWeights } from '#tractor-weights';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -7,17 +8,17 @@ import {
   GameConfig,
   HintConfig,
   RANK_LABELS,
-  Rank,
   SUIT_NAMES_ZH,
   SUIT_SYMBOLS,
   VisionMode,
 } from '../../engine/core/types';
+import { recordDecision, type TableReplay, type RecordedDecision } from '../../engine/ai/replay';
 import { AnyGameState, getGamePlugin } from '../../engine';
 import { getMoveKey } from '../../engine/ai/solver';
 import { assetUrl } from '../assetUrl';
 import { SalonEmblem } from './SalonEmblem';
 import { GameMove } from '../../engine/core/registry';
-import { GuandanCombo, GuandanState } from '../../engine/games/guandan/types';
+import { GuandanCombo } from '../../engine/games/guandan/types';
 import {
   analyzeGuandanCombo,
   canGuandanBeat,
@@ -29,19 +30,12 @@ import {
 } from '../../engine/games/guandan/rules';
 import {
   drawOneGuandanCard,
-  finalizeGuandanDeal,
-  GuandanPlugin,
+  observedGuandanHistory,
   placeHumanGuandanDraw,
 } from '../../engine/games/guandan/plugin';
-import { DouDizhuState } from '../../engine/games/doudizhu/types';
 import { analyzeDdzCombo, canDdzBeat, getDdzStrength, sortDdzHand } from '../../engine/games/doudizhu/rules';
-import {
-  DouDizhuPlugin,
-  drawOneDdzCard,
-  finalizeDdzDeal,
-  placeHumanDdzDraw,
-} from '../../engine/games/doudizhu/plugin';
-import { BashifenDeclaration, BashifenState } from '../../engine/games/bashifen/types';
+import { drawOneDdzCard, placeHumanDdzDraw } from '../../engine/games/doudizhu/plugin';
+import { BashifenDeclaration } from '../../engine/games/bashifen/types';
 import {
   analyzeBashifenPlay,
   getAvailableDeclarations,
@@ -54,9 +48,8 @@ import {
 } from '../../engine/games/bashifen/rules';
 import {
   applyBashifenDeclaration,
-  BashifenPlugin,
+  recommendBashifenDeclaration,
   drawOneBashifenCard,
-  finalizeBashifenDeal,
   placeHumanBashifenDraw,
 } from '../../engine/games/bashifen/plugin';
 import { aiClient } from '../../workers/aiClient';
@@ -144,6 +137,9 @@ export const GameTable: React.FC<GameTableProps> = ({
   const vp = useViewport();
   const playedCardSize: 'xs' | 'sm' = vp.isMobile || vp.isCompactHeight ? 'xs' : 'sm';
 
+  useEffect(() => {
+    if (config.gameId === 'bashifen') void preloadTractorWeights();
+  }, [config.gameId]);
   const [state, setState] = useState<AnyGameState>(() => plugin.createInitialState(config));
   const [prevGuandanFinish, setPrevGuandanFinish] = useState<number[] | undefined>(undefined);
 
@@ -188,8 +184,13 @@ export const GameTable: React.FC<GameTableProps> = ({
     achievedDepth: number;
   } | null>(null);
 
+  const hintGeneration = useRef(0);
+  const roundReplay = useRef<TableReplay | null>(null);
+  const displayedHint = useRef<{ turn: number; value: NonNullable<RecordedDecision['hint']> } | null>(null);
   const updateHintConfig = useCallback(
     (patch: Partial<HintConfig>) => {
+      hintGeneration.current++;
+      setHintLoading(false);
       hintCacheRef.current = null;
       setHintCursor(0);
       setHintSuggestion(null);
@@ -203,11 +204,12 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   // Clear stale hint banner whenever turn or phase changes
   useEffect(() => {
+    hintGeneration.current++;
     hintCacheRef.current = null;
     setHintCursor(0);
     setHintSuggestion(null);
     setHintLoading(false);
-  }, [state.turnCounter, state.phase, state.gameId]);
+  }, [state.turnCounter, state.phase, state.gameId, config.aiConfigs]);
 
   const sessionGenRef = useRef(0);
   const vfxIdRef = useRef(1);
@@ -348,6 +350,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   const startNewRound = useCallback(
     (carryOver?: unknown, nextPrevFinish?: number[]) => {
       sessionGenRef.current++;
+      roundReplay.current = null;
+      displayedHint.current = null;
       aiClient.cancelAll();
       setThinkingSeat(null);
       setAutoFlipOn(false);
@@ -586,11 +590,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       if (state.gameId === 'bashifen' && state.phase === 'burying' && state.bankerSeat === 0) {
         if (lower === 't') {
           e.preventDefault();
-          const moves = BashifenPlugin.generateLegalMoves(state, 0);
-          if (moves[0]?.cards) {
-            setSelectedIds(new Set(moves[0].cards.map((c) => c.id)));
-            soundEngine.playSelect(true);
-          }
+          handleHint();
         } else if (e.key === 'Enter' && selectedIds.size === 8) {
           e.preventDefault();
           const byId = new Map(state.hands[0].map((c) => [c.id, c]));
@@ -673,6 +673,12 @@ export const GameTable: React.FC<GameTableProps> = ({
     (move: GameMove, stats?: AISearchStats) => {
       setState((prev) => {
         const next = plugin.applyMove(prev, move) as AnyGameState;
+        if (next.turnCounter !== prev.turnCounter + 1) return prev;
+        const replay = roundReplay.current ??= { format: 'table-round-v1', initial: prev, actions: [], result: null };
+        const turn = prev.turnCounter - replay.initial.turnCounter;
+        const suggestion = displayedHint.current;
+        replay.actions[turn] = recordDecision(prev, move, suggestion?.turn === prev.turnCounter ? suggestion.value : undefined);
+        replay.result = next.roundResult;
         const actorMeta = prev.players[move.seat];
 
         // Audio & Anime VFX & Classic 欢乐斗地主 Combo Callouts
@@ -1223,6 +1229,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   }, [state.phase, currentSeat, commitMove]);
 
   const applyHintMove = useCallback((pick: GameMove, achievedDepth: number, rankIdx: number, total: number) => {
+    displayedHint.current = { turn: state.turnCounter, value: { config: hintConfig, moveKey: getMoveKey(pick) } };
     const suffix = total > 1 && rankIdx > 0 ? ` · 备选${rankIdx}` : '';
     if (pick.type === 'bid') {
       setSelectedIds(new Set());
@@ -1245,7 +1252,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
     setHintSuggestion(`建议：${pick.label}（${achievedDepth}步${suffix}）`);
     soundEngine.playSelect(true);
-  }, []);
+  }, [state.turnCounter, hintConfig]);
 
   const handleHint = useCallback(() => {
     if (currentSeat !== 0 || hintLoading) return;
@@ -1265,6 +1272,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
 
     const gen = sessionGenRef.current;
+    const request = ++hintGeneration.current;
     setHintLoading(true);
     setHintSuggestion(`正在推演 ${hintConfig.depthN} 步…`);
 
@@ -1274,39 +1282,10 @@ export const GameTable: React.FC<GameTableProps> = ({
         vision: hintConfig.vision,
       })
       .then((res) => {
-        if (gen !== sessionGenRef.current) return;
+        if (gen !== sessionGenRef.current || request !== hintGeneration.current) return;
         setHintLoading(false);
 
-        const ranked: GameMove[] = [];
-        const seenKeys = new Set<string>();
-        const pushUnique = (mv: GameMove | undefined) => {
-          if (!mv) return;
-          const sig = getMoveKey(mv);
-          if (seenKeys.has(sig)) return;
-          seenKeys.add(sig);
-          ranked.push(mv);
-        };
-
-        // 1. Primary optimal N-step move first
-        pushUnique(res.move);
-
-        // 2. Next best moves from solver's topCandidates (matched by canonical moveKey — ZERO label collisions!)
-        for (const cand of res.stats.topCandidates) {
-          const match =
-            (cand.moveKey ? legalMoves.find((m) => getMoveKey(m) === cand.moveKey) : undefined) ??
-            legalMoves.find((m) => m.label === cand.label);
-          pushUnique(match);
-        }
-
-        // 3. Fallback playable/actionable moves sorted by heuristic (up to 6 total alternatives)
-        const extras = legalMoves
-          .filter((m) => m.type !== 'pass')
-          .sort((a, b) => plugin.scoreMoveForOrdering(state, b) - plugin.scoreMoveForOrdering(state, a));
-        for (const mv of extras) {
-          if (ranked.length >= 6) break;
-          pushUnique(mv);
-        }
-
+        const ranked = res.suggestedMoves;
         hintCacheRef.current = {
           key: cacheKey,
           rankedMoves: ranked,
@@ -1316,10 +1295,10 @@ export const GameTable: React.FC<GameTableProps> = ({
         applyHintMove(ranked[0], res.stats.achievedDepth, 0, ranked.length);
       })
       .catch((err) => {
-        if (gen !== sessionGenRef.current) return;
+        if (gen !== sessionGenRef.current || request !== hintGeneration.current) return;
         setHintLoading(false);
         if (String(err?.message).includes('AI_CANCELLED')) return;
-        const fallback = legalMoves.filter((m) => m.type === 'play');
+        const fallback = legalMoves.slice();
         if (fallback.length > 0) {
           fallback.sort((a, b) => plugin.scoreMoveForOrdering(state, b) - plugin.scoreMoveForOrdering(state, a));
           applyHintMove(fallback[0], 1, 0, fallback.length);
@@ -1690,6 +1669,11 @@ export const GameTable: React.FC<GameTableProps> = ({
               <span className="text-amber-300 font-black flex items-center gap-0.5">
                 {vp.width >= 1200 && <Sparkles className="w-3 h-3" />}
                 {vp.width >= 1200 && <span>当前级牌：</span>}♥{RANK_LABELS[state.currentLevel]}
+                {state.currentLevel === 14 && (
+                  <span className="ml-1 px-1.5 py-0 rounded bg-rose-500/30 border border-rose-400/50 text-rose-100 text-[10px]">
+                    打A {(state.aceAttempts?.[state.bankerTeam] ?? 0) + 1}/3
+                  </span>
+                )}
               </span>
               {state.phase === 'drawing' && state.starterCard && vp.width >= 1200 && (
                 <>
@@ -1727,8 +1711,6 @@ export const GameTable: React.FC<GameTableProps> = ({
                     : `${SUIT_SYMBOLS[state.landlordCard.suit]}${RANK_LABELS[state.landlordCard.rank]}`}
                 </span>
               )}
-              <span className="text-white/20">|</span>
-              <span className="text-rose-300 font-black">×{state.multiplier}</span>
               {vp.width >= 1024 && (
                 <>
                   <span className="text-white/20">|</span>
@@ -2106,6 +2088,10 @@ export const GameTable: React.FC<GameTableProps> = ({
                   onToggleAutoFlip={() => setAutoFlipOn((v) => !v)}
                   onToggleAutoDeal={() => setAutoDealOn((v) => !v)}
                   bashifenDeclarations={bashifenHumanDeclarations}
+                  recommendTrump={state.gameId === 'bashifen' && bashifenHumanDeclarations.length ? () => {
+                    const call = recommendBashifenDeclaration(state, 0, hintConfig.vision, hintConfig.depthN);
+                    return call ? `建议${state.declaration ? '反主' : '亮主'} ${call.suit === 'joker' ? '无主' : SUIT_NAMES_ZH[call.suit]}` : '建议暂缓亮主';
+                  } : undefined}
                   currentBashifenDecl={state.gameId === 'bashifen' ? state.declaration : null}
                   bashifenLevel={state.gameId === 'bashifen' ? state.currentLevel : undefined}
                   onDeclareTrump={handleBashifenDeclare}
@@ -2551,7 +2537,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         humanHand={state.hands[0]}
         currentLevel={state.gameId === 'doudizhu' ? undefined : state.currentLevel}
         aiLogs={aiLogs}
-        history={state.history}
+        history={state.gameId === 'guandan' && state.phase !== 'round_over' ? observedGuandanHistory(state, new Set([0])) : state.history}
         playerNames={playerNamesMap}
       />
 
@@ -2567,9 +2553,23 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
 
             <div>
-              <h2 className="font-serif-jp font-black text-3xl text-amber-100 tracking-widest">
-                本局结算
-              </h2>
+              {(() => {
+                const matchWinner =
+                  (state.gameId === 'guandan' || state.gameId === 'bashifen') &&
+                  state.roundResult &&
+                  'matchWinnerTeam' in state.roundResult
+                    ? state.roundResult.matchWinnerTeam
+                    : undefined;
+                return (
+                  <h2 className="font-serif-jp font-black text-3xl text-amber-100 tracking-widest">
+                    {matchWinner !== undefined
+                      ? matchWinner === 0
+                        ? '🏆 过 A 大胜！整场胜利'
+                        : '整场结算 · 对手过 A'
+                      : '本局结算'}
+                  </h2>
+                );
+              })()}
               <p className="mt-2 text-sm text-amber-200 font-bold">{state.roundResult.summary}</p>
             </div>
 
@@ -2616,6 +2616,15 @@ export const GameTable: React.FC<GameTableProps> = ({
               </div>
             )}
 
+            <button type="button" className="text-sm text-amber-200 underline" onClick={() => {
+              if (!roundReplay.current?.result) return;
+              const url = URL.createObjectURL(new Blob([JSON.stringify(roundReplay.current)], { type: 'application/json' }));
+              const link = document.createElement('a');
+              link.href = url;
+              link.download = state.gameId + '-round-' + state.roundNumber + '.json';
+              link.click();
+              window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }}>导出本局牌谱</button>
             <div className="flex items-center gap-3 mt-2 w-full">
               <button
                 type="button"
@@ -2631,28 +2640,42 @@ export const GameTable: React.FC<GameTableProps> = ({
                 type="button"
                 onClick={() => {
                   if (state.gameId === 'guandan' && state.roundResult) {
-                    startNewRound(
-                      {
-                        teamLevels: state.roundResult.nextTeamLevels,
-                        bankerTeam: state.roundResult.nextBankerTeam,
-                        roundNumber: state.roundNumber + 1,
-                        enableTribute: state.enableTribute,
-                      },
-                      state.roundResult.finishOrder,
-                    );
+                    if (state.roundResult.matchWinnerTeam !== undefined) {
+                      startNewRound(undefined, undefined);
+                    } else {
+                      startNewRound(
+                        {
+                          teamLevels: state.roundResult.nextTeamLevels,
+                          bankerTeam: state.roundResult.nextBankerTeam,
+                          aceAttempts: state.roundResult.nextAceAttempts,
+                          roundNumber: state.roundNumber + 1,
+                          enableTribute: state.enableTribute,
+                        },
+                        state.roundResult.finishOrder,
+                      );
+                    }
                   } else if (state.gameId === 'bashifen' && state.roundResult) {
-                    startNewRound({
-                      teamLevels: state.roundResult.nextTeamLevels,
-                      bankerSeat: state.roundResult.nextBankerSeat,
-                      roundNumber: state.roundNumber + 1,
-                    });
+                    if (state.roundResult.matchWinnerTeam !== undefined) {
+                      startNewRound(undefined);
+                    } else {
+                      startNewRound({
+                        teamLevels: state.roundResult.nextTeamLevels,
+                        bankerSeat: state.roundResult.nextBankerSeat,
+                        roundNumber: state.roundNumber + 1,
+                      });
+                    }
                   } else {
                     startNewRound({ roundNumber: state.roundNumber + 1 });
                   }
                 }}
                 className="flex-[1.5] py-3 rounded-2xl bg-gradient-to-r from-amber-300 via-amber-400 to-rose-400 hover:brightness-110 text-[#1a0f06] font-serif-jp font-black text-base tracking-widest shadow-xl transition cursor-pointer"
               >
-                继续下一局
+                {(state.gameId === 'guandan' || state.gameId === 'bashifen') &&
+                state.roundResult &&
+                'matchWinnerTeam' in state.roundResult &&
+                state.roundResult.matchWinnerTeam !== undefined
+                  ? '开启全新一轮（从 2 打起）'
+                  : '继续下一局'}
               </button>
             </div>
           </div>

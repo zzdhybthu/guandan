@@ -5,7 +5,7 @@ Production anime cutout pipeline using SkyTNT's `isnet-anime` neural matting mod
 
 Run via:
   uv run --with "rembg[cpu]" --with onnxruntime --with pillow --with numpy --with scipy \
-    python3 scripts/build-element-pngs.py
+    python3 scripts/assets/build-element-pngs.py
 """
 import glob
 import os
@@ -15,7 +15,7 @@ from PIL import Image
 from rembg import new_session, remove
 from scipy import ndimage
 
-ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SRC_DIR = os.path.join(ROOT_DIR, "art-sources", "elements")
 OUT_DIR = os.path.join(ROOT_DIR, "public", "assets", "elements")
 os.makedirs(OUT_DIR, exist_ok=True)

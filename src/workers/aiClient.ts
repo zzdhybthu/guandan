@@ -1,37 +1,36 @@
+import { preloadTractorWeights, tractorWeights } from '#tractor-weights';
 import { AnyGameState, getGamePlugin } from '../engine';
 import {
-  getMoveKey,
+  searchBudget,
+  mergeSearch,
+  smallOpenEndgame,
   getOrderedRootMoves,
-  ShardWorkResult,
-  ShardWorkSpec,
   solveBestMove,
   SolveOptions,
   SolveResult,
 } from '../engine/ai/solver';
+import { useCooperativeTractor } from '../engine/games/bashifen/ai/openEndgame';
+import { allHandsDeducible } from '../engine/ai/observed';
 import { cryptoRandomInt } from '../engine/core/random';
 import { GameId } from '../engine/core/types';
 import type { AIWorkerRequest, AIWorkerResponse } from './aiWorker';
 
-/**
- * Parallel Web Worker Pool Client:
- * - Automatically spawns up to 4..6 background Web Workers matching CPU cores.
- * - For N >= 3 or multi-world belief sampling (`none` / `teammate`), splits root candidates
- *   and determinization worlds across ALL workers in parallel!
- * - Keeps desktop 60fps completely silky smooth and completes deep N-step optimal search
- *   well within 10 seconds!
- */
+type WorkerSuccess = Extract<AIWorkerResponse, { shardResult: unknown }>;
+
+/** Compare paired worlds in parallel, keeping the same alternatives in every shard. */
 class ParallelAIClient {
   private pool: Worker[] = [];
   private nextId = 1;
+  private workersWithModel = new WeakSet<Worker>();
   private pending = new Map<
     number,
-    { resolve: (r: AIWorkerResponse) => void; reject: (e: Error) => void }
+    { worker: Worker; timer: ReturnType<typeof setTimeout>; resolve: (r: WorkerSuccess) => void; reject: (e: Error) => void }
   >();
 
   private getTargetPoolSize(): number {
     if (typeof navigator === 'undefined') return 1;
     const cores = navigator.hardwareConcurrency || 4;
-    return Math.max(2, Math.min(6, cores));
+    return Math.max(1, Math.min(6, cores));
   }
 
   private ensurePool(count: number): Worker[] {
@@ -45,24 +44,45 @@ class ParallelAIClient {
         const entry = this.pending.get(ev.data.requestId);
         if (!entry) return;
         this.pending.delete(ev.data.requestId);
-        if (ev.data.error) {
+        clearTimeout(entry.timer);
+        if ('error' in ev.data) {
           entry.reject(new Error(ev.data.error));
         } else {
           entry.resolve(ev.data);
         }
       };
       worker.onerror = (ev) => {
-        this.cancelAll(ev.message || 'AI worker error');
+        this.retire(worker, ev.message || 'AI worker error');
       };
       this.pool.push(worker);
     }
     return this.pool.slice(0, desired);
   }
 
-  private dispatchToWorker(worker: Worker, req: AIWorkerRequest): Promise<AIWorkerResponse> {
+  private retire(worker: Worker, reason: string) {
+    worker.terminate();
+    this.pool = this.pool.filter((w) => w !== worker);
+    for (const [id, entry] of this.pending) if (entry.worker === worker) {
+      this.pending.delete(id);
+      clearTimeout(entry.timer);
+      entry.reject(new Error(reason));
+    }
+  }
+
+  private dispatchToWorker(worker: Worker, req: AIWorkerRequest): Promise<WorkerSuccess> {
     return new Promise((resolve, reject) => {
-      this.pending.set(req.requestId, { resolve, reject });
-      worker.postMessage(req);
+      const timer = setTimeout(() => this.retire(worker, 'AI_DEADLINE'), Math.max(1, req.deadline + 200 - Date.now()));
+      this.pending.set(req.requestId, { worker, timer, resolve, reject });
+      try {
+        const model = req.gameId === 'bashifen' && req.state.phase === 'playing' && !this.workersWithModel.has(worker)
+          ? tractorWeights() : undefined;
+        worker.postMessage(model ? { ...req, tractorModel: model } : req);
+        if (model) this.workersWithModel.add(worker);
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(req.requestId);
+        reject(error);
+      }
     });
   }
 
@@ -72,220 +92,65 @@ class ParallelAIClient {
     seat: number,
     options: SolveOptions,
   ): Promise<SolveResult> {
+    const startTime = performance.now();
+    const usesNetwork = state.gameId === 'bashifen' && state.phase === 'playing' && state.hands[seat].length > 5;
+    if (usesNetwork) await preloadTractorWeights(Math.min(450, searchBudget(options.depthN, options.timeBudgetMs) * 0.15));
     if (typeof Worker === 'undefined') {
       const plugin = getGamePlugin(gameId);
-      return solveBestMove(plugin, state, seat, options);
+      return solveBestMove(plugin, state, seat, { ...options, timeBudgetMs: searchBudget(options.depthN, options.timeBudgetMs) - (performance.now() - startTime) });
     }
 
-    const startTime = performance.now();
     const plugin = getGamePlugin(gameId);
     const depthN = Math.max(1, Math.min(120, Math.round(options.depthN)));
     const vision = options.vision;
-    const orderedRoot = getOrderedRootMoves(plugin, state, seat);
+    const orderedRoot = getOrderedRootMoves(plugin, state, seat, undefined, { depthN, vision });
 
     if (orderedRoot.length === 0) {
       throw new Error(`No legal moves for seat ${seat}`);
     }
-    if (orderedRoot.length === 1) {
-      return {
-        move: orderedRoot[0],
-        stats: {
-          seat,
-          depthN,
-          achievedDepth: depthN,
-          vision,
-          workersUsed: 1,
-          searchMode: 'exact',
-          nodesSearched: 1,
-          determinizations: 1,
-          score: 0,
-          elapsedMs: 1,
-          chosenLabel: orderedRoot[0].label,
-          topCandidates: [{ label: orderedRoot[0].label, score: 0, moveKey: getMoveKey(orderedRoot[0]) }],
-        },
-      };
-    }
+    const budget = searchBudget(depthN, options.timeBudgetMs);
+    const deadline = Date.now() + Math.max(0, budget - (performance.now() - startTime));
+    const known = allHandsDeducible(state, seat, vision);
+    const exact = known && (smallOpenEndgame(state, 'all', depthN) ||
+      (state.gameId === 'bashifen' && useCooperativeTractor(state, depthN)));
+    if (orderedRoot.length === 1) return solveBestMove(plugin, state, seat, options);
 
-    // Small fast searches (N <= 2 with full vision): single worker is instant
-    if (depthN <= 2 && vision === 'all') {
-      const [w] = this.ensurePool(1);
-      const resp = await this.dispatchToWorker(w, {
-        kind: 'full',
-        requestId: this.nextId++,
-        gameId,
-        state,
-        seat,
-        options,
+    // Independent workers compare the same root candidates on paired deals.
+    // Keep exact endgames together so scores always use the same horizon.
+    const count = exact || depthN === 1 ? 1 : Math.min(options.determinizationCount ?? 6, this.getTargetPoolSize());
+    const workers = this.ensurePool(count);
+    // Eight-points root advice only reads the banker's own kitty, the acting
+    // hand, and public play. Each worker still applies its own view-aware
+    // tactics and samples its own hidden layouts.
+    const prior = usesNetwork ? plugin.prepareRootPlan?.(state, seat, vision, depthN) : undefined;
+    const preparedRoot = prior ? { moves: orderedRoot, plan: orderedRoot.map(prior) } : undefined;
+    const rootMoveIndices = orderedRoot.map((_, i) => i);
+    const seed = options.baseSeed ?? cryptoRandomInt(0x7fffffff);
+    const replies = await Promise.all(workers.map(async (worker, i) => {
+      const samples = options.determinizationCount === undefined ? undefined :
+        Math.floor((options.determinizationCount + workers.length - 1 - i) / workers.length);
+      const response = await this.dispatchToWorker(worker, {
+        requestId: this.nextId++, gameId, state, seat, deadline,
+        spec: { rootMoveIndices, preparedRoot, depthN, vision, timeBudgetMs: budget, worldSeed: seed + i * 7919, samples },
+      }).catch((error) => {
+        if (error.message === 'AI_DEADLINE') return undefined;
+        throw error;
       });
-      if (resp.kind === 'full' && resp.result) return resp.result;
-      throw new Error('Unexpected worker response');
-    }
-
-    // Parallel Multi-Core Fan-out (10s thinking ceiling: exact first, calibrated approximate deep search)
-    // Scale determinization worlds MONOTONICALLY UP with depthN under partial information!
-    const totalBudgetMs =
-      options.timeBudgetMs ?? (depthN >= 48 ? 9200 : depthN >= 16 ? 7800 : depthN >= 6 ? 5200 : 3200);
-    const defaultDets = depthN >= 32 ? 12 : depthN >= 12 ? 8 : 6;
-    const numDets =
-      vision === 'all' ? 1 : (options.determinizationCount ?? defaultDets);
-
-    const workers = this.ensurePool(this.getTargetPoolSize());
-    const numWorkers = workers.length;
-
-    const isSetupRoot =
-      orderedRoot[0].type === 'return_tribute' ||
-      orderedRoot[0].type === 'tribute' ||
-      orderedRoot[0].type === 'bury' ||
-      orderedRoot[0].type === 'bid';
-    const isParallelISMCTS =
-      plugin.id !== 'bashifen' &&
-      vision !== 'all' &&
-      !isSetupRoot &&
-      depthN >= 4 &&
-      orderedRoot.length > 10;
-
-    // Build parallel shards:
-    // - If vision === 'all' (1 exact world): split root candidates round-robin across ALL workers!
-    // - If partial-info SO-ISMCTS: run 1 independent SO-ISMCTS tree per CPU worker in parallel (Root Parallelization!)
-    //   so all workers run simultaneously for the full budget and merge visit-weighted statistics!
-    // - Otherwise (small N, endgames, setup moves): fan out K belief worlds across workers!
-    const shards: Array<{ worker: Worker; spec: ShardWorkSpec }> = [];
-
-    if (vision === 'all') {
-      const buckets: number[][] = Array.from({ length: numWorkers }, () => []);
-      orderedRoot.forEach((_, idx) => buckets[idx % numWorkers].push(idx));
-      const seed = options.baseSeed ?? cryptoRandomInt(0x7fffffff);
-      buckets.forEach((indices, wIdx) => {
-        if (indices.length === 0) return;
-        shards.push({
-          worker: workers[wIdx],
-          spec: {
-            worldSeed: seed,
-            rootMoveIndices: indices,
-            depthN,
-            vision,
-            timeBudgetMs: totalBudgetMs,
-          },
-        });
-      });
-    } else if (isParallelISMCTS) {
-      const allIndices = orderedRoot.map((_, idx) => idx);
-      for (let wIdx = 0; wIdx < numWorkers; wIdx++) {
-        const seed =
-          options.baseSeed !== undefined ? options.baseSeed + wIdx * 7919 : cryptoRandomInt(0x7fffffff);
-        shards.push({
-          worker: workers[wIdx],
-          spec: {
-            worldSeed: seed,
-            rootMoveIndices: allIndices,
-            depthN,
-            vision,
-            timeBudgetMs: totalBudgetMs,
-          },
-        });
-      }
-    } else {
-      const allIndices = orderedRoot.map((_, idx) => idx);
-      for (let d = 0; d < numDets; d++) {
-        const seed =
-          options.baseSeed !== undefined ? options.baseSeed + d * 7919 : cryptoRandomInt(0x7fffffff);
-        shards.push({
-          worker: workers[d % numWorkers],
-          spec: {
-            worldSeed: seed,
-            rootMoveIndices: allIndices,
-            depthN,
-            vision,
-            timeBudgetMs: Math.max(1200, Math.floor(totalBudgetMs / Math.ceil(numDets / numWorkers))),
-          },
-        });
-      }
-    }
-
-    const responses = await Promise.all(
-      shards.map((sh) =>
-        this.dispatchToWorker(sh.worker, {
-          kind: 'shard',
-          requestId: this.nextId++,
-          gameId,
-          state,
-          seat,
-          spec: sh.spec,
-        }),
-      ),
-    );
-
-    const weightedSums = new Array<number>(orderedRoot.length).fill(0);
-    const totalWeights = new Array<number>(orderedRoot.length).fill(0);
-    const counts = new Array<number>(orderedRoot.length).fill(0);
-    let totalNodes = 0;
-    let totalDets = 0;
-    let minAchievedDepth = depthN;
-    let anyApprox = false;
-
-    for (const r of responses) {
-      if (r.kind !== 'shard' || !r.shardResult) continue;
-      const sr: ShardWorkResult = r.shardResult;
-      totalNodes += sr.nodesSearched;
-      totalDets += sr.determinizations ?? 1;
-      minAchievedDepth = Math.min(minAchievedDepth, sr.achievedDepth);
-      if (sr.usedApprox) anyApprox = true;
-      for (const item of sr.scoresByIndex) {
-        const w = item.visits ?? 1;
-        weightedSums[item.index] += item.score * w;
-        totalWeights[item.index] += w;
-        counts[item.index]++;
-      }
-    }
-
-    const maxCoverage = Math.max(1, ...counts);
-    const ranked = orderedRoot.map((move, idx) => ({
-      move,
-      moveKey: getMoveKey(move),
-      coverage: counts[idx],
-      avgScore: totalWeights[idx] > 0 ? weightedSums[idx] / totalWeights[idx] : -Infinity,
+      if (!response) return undefined;
+      return response.shardResult;
     }));
-    // Require full cross-world coverage first so partial-coverage survivor bias is impossible!
-    ranked.sort((a, b) => {
-      const aFull = a.coverage === maxCoverage ? 1 : 0;
-      const bFull = b.coverage === maxCoverage ? 1 : 0;
-      if (aFull !== bFull) return bFull - aFull;
-      return b.avgScore - a.avgScore;
-    });
-
-    const chosen = ranked[0];
-    return {
-      move: chosen.move,
-      stats: {
-        seat,
-        depthN,
-        achievedDepth: minAchievedDepth,
-        vision,
-        workersUsed: Math.min(numWorkers, shards.length),
-        searchMode: anyApprox ? 'parallel-approx' : 'parallel-exact',
-        nodesSearched: totalNodes,
-        determinizations: isParallelISMCTS ? totalDets : numDets,
-        score: Math.round(chosen.avgScore * 10) / 10,
-        elapsedMs: Math.max(1, Math.round(performance.now() - startTime)),
-        chosenLabel: chosen.move.label,
-        topCandidates: ranked.slice(0, 6).map((r) => ({
-          label: r.move.label,
-          score: Math.round(r.avgScore * 10) / 10,
-          moveKey: r.moveKey,
-        })),
-      },
-    };
+    const shards = replies.filter((r) => r !== undefined);
+    if (!shards.length) {
+      const result = solveBestMove(plugin, state, seat, { ...options, baseSeed: seed, determinizationCount: 1, timeBudgetMs: 1 });
+      result.stats.workersUsed = 0;
+      result.stats.elapsedMs = Math.round(performance.now() - startTime);
+      return result;
+    }
+    return mergeSearch(orderedRoot, shards, seat, { ...options, depthN }, startTime);
   }
 
   public cancelAll(reason = 'AI_CANCELLED'): void {
-    for (const w of this.pool) {
-      w.terminate();
-    }
-    this.pool = [];
-    for (const [, entry] of this.pending.entries()) {
-      entry.reject(new Error(reason));
-    }
-    this.pending.clear();
+    for (const worker of this.pool) this.retire(worker, reason);
   }
 }
 

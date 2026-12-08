@@ -1,5 +1,49 @@
 import { Card, RANK_LABELS, Rank, Suit } from '../../core/types';
-import { DdzCombo } from './types';
+import { createDeck } from '../../core/random';
+import { DdzCombo, type DouDizhuState } from './types';
+
+export function publicLandlordCards(state: DouDizhuState): readonly Card[] {
+  if (!state.bottomCardsRevealed) return [];
+  if (state.rolePref === 'bid' || state.bottomCards.some(c => c.id === state.landlordCard.id)) return state.bottomCards;
+  return [...state.bottomCards, state.landlordCard];
+}
+
+const deckById = new Map(createDeck(2).map(card => [card.id, card]));
+const knownRemaining = new WeakMap<DouDizhuState, readonly Card[]>();
+const faceOf = (card: Card) => card.suit + '/' + card.rank;
+
+/** The table shows rank and suit. A landlord play consumes a known face
+ * even when the engine happened to remove the other physical copy. */
+export function remainingLandlordCards(state: DouDizhuState): readonly Card[] {
+  if (!state.bottomCardsRevealed || state.landlordSeat === null) return [];
+  const cached = knownRemaining.get(state);
+  if (cached) return cached;
+  const exposed = publicLandlordCards(state), known = new Map<string, number>();
+  for (const c of exposed) known.set(faceOf(c), (known.get(faceOf(c)) ?? 0) + 1);
+  function consume(c: Card) {
+    const face = faceOf(c), n = known.get(face);
+    if (n) known.set(face, n - 1);
+  }
+  for (const c of state.memory.playedBySeat[state.landlordSeat]) consume(c);
+  const history = Object.values(state.memory.playedBySeat);
+  // Some saved puzzle positions record played faces without their seat.
+  if (history.reduce((n, cards) => n + cards.length, 0) < state.memory.playedCardIds.length) {
+    const recorded = new Set(history.flatMap(cards => cards.map(c => c.id)));
+    for (const id of state.memory.playedCardIds) {
+      const c = deckById.get(id);
+      if (c && !recorded.has(id)) consume(c);
+    }
+  }
+  const played = new Set(state.memory.playedCardIds);
+  const result = exposed.filter(c => {
+    const face = faceOf(c), count = known.get(face) ?? 0;
+    if (played.has(c.id) || count <= 0) return false;
+    known.set(face, count - 1);
+    return true;
+  });
+  knownRemaining.set(state, result);
+  return result;
+}
 
 /**
  * 4-Player 2-Deck Dou Dizhu rank strength:

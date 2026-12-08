@@ -94,7 +94,7 @@ export const VISION_LABELS: Record<VisionMode, { short: string; full: string; de
   none: {
     short: '仅记牌',
     full: '无上帝视角 · 仅记牌',
-    desc: '严格仅凭自己手牌与已出牌记录推理，绝不偷看任何底牌或他家手牌。',
+    desc: '根据本席手牌、已知底牌和公开的出牌记录推演。',
     badgeClass: 'bg-sky-500/18 text-sky-200 border-sky-400/35',
   },
   teammate: {
@@ -106,7 +106,7 @@ export const VISION_LABELS: Record<VisionMode, { short: string; full: string; de
   all: {
     short: '全知视角',
     full: '全知上帝视角 · 全场明牌',
-    desc: '洞悉全场所有玩家手牌，直接执行 N 步零和博弈完全信息最优解。',
+    desc: '能看到四家手牌，按所设步数和思考时间比较出法。可算到终局时，会比较最终结算。',
     badgeClass: 'bg-amber-500/22 text-amber-200 border-amber-400/45',
   },
 };

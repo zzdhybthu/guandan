@@ -30,7 +30,7 @@ export interface AISeatConfig {
   seatIndex: number;
   name: string;
   characterId: 'rin' | 'mio' | 'ren';
-  depthN: number;       // N-step optimal search depth (1..8)
+  depthN: number;       // N-step search depth (1..120)
   vision: VisionMode;   // 'none' | 'teammate' | 'all'
 }
 
@@ -79,7 +79,7 @@ export interface CardMemory {
    * - voidSuits: suits a player failed to follow in Bashifen
    * - passedMaxSingleRank: if a player passed on a single card, tracks that signal
    */
-  voidSuitsBySeat: Record<number, Suit[]>;
+  voidSuitsBySeat: Record<number, (Suit | 'trump')[]>;
   passedOnRanksBySeat: Record<number, number[]>;
 }
 
@@ -88,6 +88,7 @@ export interface AISearchStats {
   depthN: number;
   achievedDepth: number;
   vision: VisionMode;
+  terminalRollouts?: number;
   workersUsed: number;
   searchMode: 'exact' | 'parallel-exact' | 'parallel-approx';
   nodesSearched: number;

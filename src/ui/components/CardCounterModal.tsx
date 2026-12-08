@@ -211,7 +211,7 @@ export const CardCounterModal: React.FC<CardCounterModalProps> = ({
                         决策：<strong className="text-emerald-300">{log.chosenLabel}</strong>
                       </span>
                       <span className="text-slate-400">
-                        {log.searchMode === 'exact' || log.searchMode === 'parallel-exact' ? '严格最优' : '深层推演'} ·{' '}
+                        {log.searchMode === 'exact' || log.searchMode === 'parallel-exact' ? '完成指定搜索' : '近似推演'} ·{' '}
                         {log.achievedDepth}/{log.depthN} 步 · {log.nodesSearched.toLocaleString()} 局面 · {log.elapsedMs}ms
                       </span>
                     </div>

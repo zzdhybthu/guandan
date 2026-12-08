@@ -1,3 +1,11 @@
+import { structurePreference } from './ai/handPlan';
+import { retainedRankLikelihood } from './ai/retainedRank';
+import { tributeOwners } from './ai/tributeMemory';
+import { estimateEndgame } from './ai/endgameValue';
+import { guandanPassLikelihood } from './ai/belief';
+import { raceUtility, remainingPromotion } from './ai/value';
+import { humanFeatures, humanLogit, humanResponsePolicy } from './ai/humanPolicy';
+import { naturalRankCounts, sheddingTactics } from '../../ai/observed';
 import { createDeck, cryptoRandomInt, cryptoShuffle } from '../../core/random';
 import { createEmptyCardMemory, determinizeWorld, getVisibleSeats } from '../../core/memory';
 import { Card, GameConfig, PlayerMeta, RANK_LABELS, Rank, SUIT_SYMBOLS, VisionMode } from '../../core/types';
@@ -15,7 +23,21 @@ import {
   canGuandanBeat,
   getGuandanRankStrength,
 } from './rules';
-import { evaluateGuandanHand, generateGuandanMoves } from './moves';
+import { evaluateGuandanHand, generateGuandanMoves, preserveFlushFinish } from './moves';
+import { computeEpistemicMoveBonus } from '../../ai/epistemic';
+
+import { guandanReplies, guandanRunoutPlan } from './ai/runout';
+import { partnerFinish, protectGuandanHead } from './ai/partnerFinish';
+import { expertPreference } from './ai/expertPolicy';
+
+/** The exchange itself is public. Its returned face is visible to the two
+ * parties and to seats with permission to see either hand. */
+export function observedGuandanHistory(state: GuandanState, visibleSeats: ReadonlySet<number>) {
+  const seenReturns = new Set((state.tributeTransfers ?? []).filter((tr) => tr.kind === 'return_tribute' &&
+    (visibleSeats.has(tr.giverSeat) || visibleSeats.has(tr.receiverSeat))).map((tr) => tr.giverSeat));
+  return state.history.map((e) => e.actionType === 'return_tribute' && !seenReturns.has(e.seat)
+    ? { ...e, cards: [], label: '还贡' } : e);
+}
 
 export function buildGuandanPlayers(config: GameConfig): PlayerMeta[] {
   const aiBySeat = new Map(config.aiConfigs.map((a) => [a.seatIndex, a]));
@@ -278,10 +300,49 @@ function checkGuandanRoundOver(state: GuandanState): GuandanRoundResult | null {
   }
 
   const nextLevels: [Rank, Rank] = [teamLevels[0], teamLevels[1]];
-  nextLevels[winningTeam] = advanceGuandanLevel(nextLevels[winningTeam], levelGain);
+  const nextAceAttempts: [number, number] = [
+    state.aceAttempts?.[0] ?? 0,
+    state.aceAttempts?.[1] ?? 0,
+  ];
+  const bankerTeam = state.bankerTeam;
+  const bankerWasPlayingAce = state.currentLevel === 14 && teamLevels[bankerTeam] === 14;
 
   const teamName = winningTeam === 0 ? '我方（南/北）' : '敌方（东/西）';
   const desc = isDoubleDown ? '双下！连升 3 级！' : levelGain === 2 ? '一三游！连升 2 级！' : '一四游！升 1 级！';
+
+  let matchWinnerTeam: 0 | 1 | undefined;
+  let aceResetToTwo = false;
+  let summary = `${teamName}获胜 · ${desc}`;
+
+  if (bankerWasPlayingAce) {
+    if (winningTeam === bankerTeam && partnerPos !== 3) {
+      // Official Guandan rule: playing A and winning with partner NOT 4th (双下 or 一三游) -> MATCH VICTORY!
+      matchWinnerTeam = winningTeam;
+      nextAceAttempts[bankerTeam] = 0;
+      summary = `${teamName} 成功过 A，整场大胜！（${isDoubleDown ? '双下过 A' : '一三游过 A'}）`;
+    } else {
+      // Failed to clear A (either lost the round OR won 一四游 where partner finished 末游!)
+      nextAceAttempts[bankerTeam] += 1;
+      if (winningTeam !== bankerTeam) {
+        // Opponent won this round and advances normally (up to A)
+        nextLevels[winningTeam] = advanceGuandanLevel(nextLevels[winningTeam], levelGain);
+      }
+      if (nextAceAttempts[bankerTeam] >= 3) {
+        // Official Guandan rule: 3 failed attempts at A -> reset that team's level back to 2!
+        nextLevels[bankerTeam] = 2;
+        nextAceAttempts[bankerTeam] = 0;
+        aceResetToTwo = true;
+        const bankerName = bankerTeam === 0 ? '我方' : '敌方';
+        summary = `${teamName}获胜 · ${desc}（${bankerName}连续 3 次打 A 不过，级牌重置回 2！）`;
+      } else {
+        const bankerName = bankerTeam === 0 ? '我方' : '敌方';
+        const reason = winningTeam === bankerTeam ? '一四游不可过 A' : '未能保庄过 A';
+        summary = `${teamName}获胜 · ${desc}（${bankerName}${reason}，打 A 第 ${nextAceAttempts[bankerTeam]}/3 次未过）`;
+      }
+    }
+  } else {
+    nextLevels[winningTeam] = advanceGuandanLevel(nextLevels[winningTeam], levelGain);
+  }
 
   return {
     finishOrder: fullOrder,
@@ -290,7 +351,10 @@ function checkGuandanRoundOver(state: GuandanState): GuandanRoundResult | null {
     isDoubleDown,
     nextTeamLevels: nextLevels,
     nextBankerTeam: winningTeam,
-    summary: `${teamName}获胜 · ${desc}`,
+    nextAceAttempts,
+    matchWinnerTeam,
+    aceResetToTwo,
+    summary,
   };
 }
 
@@ -307,6 +371,7 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
     const startLv: Rank = config.startingLevel ?? 2;
     const teamLevels: [Rank, Rank] = co?.teamLevels ?? [startLv, startLv];
     const bankerTeam: 0 | 1 = co?.bankerTeam ?? 0;
+    const aceAttempts: [number, number] = co?.aceAttempts ?? [0, 0];
     const currentLevel = teamLevels[bankerTeam];
     const players = buildGuandanPlayers(config);
     const shuffled = cryptoShuffle(createDeck(2));
@@ -322,6 +387,7 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
       players,
       teamLevels,
       bankerTeam,
+      aceAttempts,
       currentLevel,
       enableTribute,
       drawPile: shuffled,
@@ -367,6 +433,7 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
     return state.phase === 'round_over';
   },
 
+  expandRootMoves: preserveFlushFinish,
   generateLegalMoves(state: GuandanState, seat: number): GameMove[] {
     return generateGuandanMoves(state, seat);
   },
@@ -462,22 +529,11 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
     // Playing phase
     if (state.phase !== 'playing' || move.seat !== state.currentTurnSeat) return state;
 
-    const hands = state.hands.map((h) => h.slice());
+    const hands = state.hands.slice();
     const lastPlayBySeat = { ...state.lastPlayBySeat };
     const finishOrder = state.finishOrder.slice();
-    const playedCardIds = state.memory.playedCardIds.slice();
-    const playedBySeat: Record<number, Card[]> = {
-      0: state.memory.playedBySeat[0].slice(),
-      1: state.memory.playedBySeat[1].slice(),
-      2: state.memory.playedBySeat[2].slice(),
-      3: state.memory.playedBySeat[3].slice(),
-    };
-    const passedOnRanksBySeat: Record<number, number[]> = {
-      0: state.memory.passedOnRanksBySeat[0].slice(),
-      1: state.memory.passedOnRanksBySeat[1].slice(),
-      2: state.memory.passedOnRanksBySeat[2].slice(),
-      3: state.memory.passedOnRanksBySeat[3].slice(),
-    };
+    let { playedCardIds, playedBySeat, passedOnRanksBySeat } = state.memory;
+
 
     let tableCombo = state.tableCombo;
     let tableComboSeat = state.tableComboSeat;
@@ -503,6 +559,8 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
       const removeIds = new Set(move.cards.map((c) => c.id));
       hands[move.seat] = hands[move.seat].filter((c) => !removeIds.has(c.id));
 
+      playedCardIds = playedCardIds.slice();
+      playedBySeat = { ...playedBySeat, [move.seat]: playedBySeat[move.seat].slice() };
       for (const c of move.cards) {
         playedCardIds.push(c.id);
         playedBySeat[move.seat].push(c);
@@ -576,7 +634,7 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
         state.tableComboSeat !== null &&
         state.tableComboSeat % 2 !== move.seat % 2
       ) {
-        passedOnRanksBySeat[move.seat].push(state.tableCombo.mainValue);
+        passedOnRanksBySeat = { ...passedOnRanksBySeat, [move.seat]: [...passedOnRanksBySeat[move.seat], state.tableCombo.mainValue] };
       }
 
       // Advance to next active seat; detect if trick returned to tableComboSeat (or 接风!)
@@ -649,7 +707,10 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
   evaluateState(state: GuandanState, perspectiveTeam: 0 | 1): number {
     if (state.phase === 'round_over' && state.roundResult) {
       const sign = state.roundResult.winningTeam === perspectiveTeam ? 1 : -1;
-      return sign * (1000 + state.roundResult.levelGain * 250);
+      const result = state.roundResult;
+      if (result.matchWinnerTeam !== undefined) return result.matchWinnerTeam === perspectiveTeam ? 5000 : -5000;
+      const reset = result.aceResetToTwo ? (state.bankerTeam === perspectiveTeam ? -2200 : 2200) : 0;
+      return sign * (1000 + result.levelGain * 250) + reset;
     }
 
     const seatVals = [0, 1, 2, 3].map((s) => {
@@ -718,29 +779,9 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
       }
     }
 
-    // Strict information-set pinning of known unplayed tribute / return-tribute cards:
-    // - `tribute` is revealed face-up to all 4 seats -> every observer remembers receiver holds it until played.
-    // - `return_tribute` is handed directly from giver to receiver -> ONLY giver (or giver's teammate under
-    //   `vision: 'teammate'`, i.e., `visibleSeats.has(giverSeat)`) remembers receiver holds it!
-    const playedSet = new Set(state.memory.playedCardIds);
-    const visibleCardIds = new Set<string>();
-    for (const s of visibleSeats) {
-      for (const c of state.hands[s]) visibleCardIds.add(c.id);
-    }
-    const latestTransferByCard = new Map<string, NonNullable<GuandanState['tributeTransfers']>[number]>();
-    for (const tr of state.tributeTransfers ?? []) {
-      latestTransferByCard.set(tr.card.id, tr);
-    }
-    const pinnedHiddenCardsBySeat: Record<number, Card[]> = {};
-    for (const tr of latestTransferByCard.values()) {
-      if (playedSet.has(tr.card.id)) continue;
-      if (visibleSeats.has(tr.receiverSeat)) continue;
-      if (visibleCardIds.has(tr.card.id)) continue;
-      const observerKnows = tr.kind === 'tribute' || visibleSeats.has(tr.giverSeat);
-      if (!observerKnows) continue;
-      if (!pinnedHiddenCardsBySeat[tr.receiverSeat]) pinnedHiddenCardsBySeat[tr.receiverSeat] = [];
-      pinnedHiddenCardsBySeat[tr.receiverSeat].push(tr.card);
-    }
+    const possibleOwners = tributeOwners(state, visibleSeats);
+    const observedTransfers = (state.tributeTransfers ?? []).filter(t =>
+      t.kind === 'tribute' || visibleSeats.has(t.giverSeat) || visibleSeats.has(t.receiverSeat));
 
     const world = determinizeWorld({
       deckCount: 2,
@@ -748,7 +789,7 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
       visibleHands,
       remainingCountsBySeat: state.memory.remainingCountsBySeat,
       playedCardIds: state.memory.playedCardIds,
-      pinnedHiddenCardsBySeat,
+      possibleOwners,
       passedMaxSingleStrengthBySeat,
       cardSingleStrengthFn: (c) => getGuandanRankStrength(c.rank, state.currentLevel),
       seed,
@@ -757,6 +798,8 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
     return {
       ...state,
       hands: world.hands,
+      tributeTransfers: observedTransfers,
+      history: observedGuandanHistory(state, visibleSeats),
     };
   },
 
@@ -769,13 +812,83 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
         .join(','),
     );
     const tc = state.tableCombo
-      ? `${state.tableCombo.type}:${state.tableCombo.mainValue}:${state.tableCombo.bombPower}:${state.tableComboSeat}`
+      ? `${state.tableCombo.type}:${state.tableCombo.mainValue}:${state.tableCombo.cardCount}:${state.tableCombo.bombPower}:${state.tableComboSeat}`
       : 'free';
     const trib =
       state.phase === 'tribute'
         ? state.tributeTasks.map((t) => `${t.fromSeat}>${t.toSeat}:${t.stage}`).join(';')
         : '';
     return `gd|${state.phase}|${state.currentTurnSeat}|${tc}|${state.finishOrder.join(',')}|${trib}|${hParts.join('|')}`;
+  },
+
+  evaluateEndgame(state, team, knownBoard) {
+    if (knownBoard !== true || state.roundResult) return GuandanPlugin.evaluateState(state, team);
+    const actor = state.currentTurnSeat;
+    const hand = state.hands[actor];
+    if (hand.length <= 10) {
+      const exit = analyzeGuandanCombo(hand, state.currentLevel).find(combo => canGuandanBeat(combo, state.tableCombo));
+      if (exit) {
+        // Taking the lead as first finisher protects this team's round win.
+        // A later finish can fix either the promotion or the entire match.
+        const after = GuandanPlugin.applyMove(state, { type: 'play', seat: actor, cards: hand, label: exit.label, meta: { combo: exit } });
+        return after.roundResult ? GuandanPlugin.evaluateState(after, team) : estimateEndgame(after, team, remainingPromotion(after, team));
+      }
+    }
+    const baseline = state.finishOrder.length ? remainingPromotion(state, team) : GuandanPlugin.evaluateState(state, team);
+    return estimateEndgame(state, team, baseline);
+  },
+  rolloutUtility: raceUtility,
+  pruneEndgame: protectGuandanHead,
+  proveRunout(state, seat, vision, depth) {
+    return partnerFinish(state, seat, vision, depth, GuandanPlugin.applyMove);
+  },
+  prepareRootPlan(state, seat, vision, depth) {
+    if (state.phase !== 'playing') return;
+    const expert = expertPreference(state, seat);
+    const worlds = vision === 'all' ? 1 : Math.min(8, Math.ceil(Math.sqrt(depth)));
+    const runout = guandanRunoutPlan(state, seat, depth, i => GuandanPlugin.createDeterminizedState(state, seat, vision,
+      961729 + i * 92177 + state.turnCounter * 53), worlds);
+    const structure = structurePreference(state, seat, depth);
+    return move => 40 * expert(move) + (runout?.(move) ?? 0) + 6 * (structure?.(move) ?? 0);
+  },
+  prepareBelief(state, seat, vision) {
+    const score = guandanPassLikelihood(state, seat, vision);
+    // Whole-match training selects a quarter-power likelihood; the raw
+    // imitation odds exaggerate what one optional pass reveals.
+    if (score) return world => Math.sqrt(Math.sqrt(score(world)));
+    const retained = retainedRankLikelihood(state, getVisibleSeats(seat, state.players.map(p => p.team), vision));
+    return retained && Object.assign(retained, { coupled: true });
+  },
+
+  prepareHumanPolicy(state, seat, experienced) {
+    if (state.phase !== 'playing') return;
+    if (experienced) {
+      const quality = expertPreference(state, seat);
+      return move => 6 * quality(move);
+    }
+    return humanResponsePolicy(state, seat);
+  },
+
+  prepareTactics(state, seat, vision) {
+    if (state.phase !== 'playing') return () => 0;
+    const structural = sheddingTactics(state, seat, vision, (hand) => {
+      return hand.length <= 10 ? analyzeGuandanCombo(hand, state.currentLevel) : [];
+    }, (hand) => guandanReplies(hand, state.currentLevel), canGuandanBeat);
+    const encode = humanFeatures(state, seat);
+    const partner = (seat + 2) % 4;
+    const partnerHolds = state.tableComboSeat === partner;
+    return (move) => {
+      let score = structural(move) + 7 * humanLogit(encode(move));
+      const combo = move.meta?.combo as GuandanCombo | undefined;
+      if (partnerHolds && combo?.bombPower && combo.cardCount < state.hands[seat].length) {
+        // Only one opposing seat acts before the trick returns to partner.
+        // Its public count bounds whether it can go out over partner's play.
+        const rival = state.hands[(seat + 1) % 4].length;
+        const couldFinish = rival === state.tableCombo?.cardCount || (rival >= 4 && rival <= 10);
+        if (!couldFinish || !state.hands[partner].length) score -= 55;
+      }
+      return score;
+    };
   },
 
   scoreMoveForOrdering(state: GuandanState, move: GameMove): number {
@@ -791,8 +904,29 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
     }
 
     if (move.type === 'pass') {
-      if (state.tableComboSeat !== null && state.tableComboSeat % 2 === move.seat % 2 && state.tableCombo) {
-        const partnerCards = state.hands[state.tableComboSeat].length;
+      const partnerOwns =
+        state.tableComboSeat !== null && state.tableComboSeat % 2 === move.seat % 2 && state.tableCombo !== null;
+      const partnerCards = partnerOwns && state.tableComboSeat !== null ? state.hands[state.tableComboSeat].length : 27;
+      const epPass = computeEpistemicMoveBonus({
+        gameId: 'guandan',
+        finished: state.finishOrder,
+        players: state.players,
+        seat: move.seat,
+        move,
+        myHand: state.hands[move.seat],
+        isFreeLead: false,
+        partnerOwnsTable: partnerOwns,
+        partnerCardCount: partnerCards,
+        minEnemyCardCount: Math.min(
+          ...[0, 1, 2, 3]
+            .filter((s) => s % 2 !== move.seat % 2 && state.hands[s].length > 0)
+            .map((s) => state.hands[s].length),
+          27,
+        ),
+        cardCount: state.tableCombo?.cardCount ?? 0,
+        mainValue: state.tableCombo?.mainValue ?? 0,
+      });
+      if (partnerOwns && state.tableCombo) {
         // Yielding to teammate when they played multi-card combo, high single, bomb, or are close to finishing!
         if (
           state.tableCombo.bombPower > 0 ||
@@ -800,11 +934,11 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
           state.tableCombo.mainValue >= 10 ||
           partnerCards <= 5
         ) {
-          return 92;
+          return 92 + epPass;
         }
-        return 55;
+        return 55 + epPass;
       }
-      return 32;
+      return 32 + epPass;
     }
 
     const combo = move.meta?.combo as GuandanCombo | undefined;
@@ -818,40 +952,29 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
     }
 
     // Count non-wildcard rank multiplicities so playouts never break bombs or waste 逢人配 wildcards early!
-    const rankCounts = new Map<number, number>();
-    for (const c of hand) {
-      if (!(c.suit === 'heart' && c.rank === state.currentLevel)) {
-        rankCounts.set(c.rank, (rankCounts.get(c.rank) ?? 0) + 1);
-      }
-    }
+    const rankCounts = naturalRankCounts(hand, state.currentLevel);
 
     // Check if an opponent is dangerously close to finishing (<= 5 cards)
-    const enemyUrgent = [0, 1, 2, 3].some(
-      (s) => s % 2 !== move.seat % 2 && state.hands[s].length > 0 && state.hands[s].length <= 5,
+    const partnerSeat = (move.seat + 2) % 4;
+    const partnerCards = state.hands[partnerSeat].length;
+    const minEnemyCards = Math.min(
+      ...[0, 1, 2, 3]
+        .filter((s) => s % 2 !== move.seat % 2 && state.hands[s].length > 0)
+        .map((s) => state.hands[s].length),
+      27,
     );
+    const enemyUrgent = minEnemyCards <= 5;
     const partnerOwnsTable =
       state.tableComboSeat !== null && state.tableComboSeat % 2 === move.seat % 2;
 
-    if (combo.bombPower > 0) {
-      // Never bomb your own teammate unless finishing (handled above)!
-      if (partnerOwnsTable) return -50 - combo.bombPower;
-      // On a free lead, NEVER waste a bomb early — only consider in endgame sprint (<= 8 cards)!
-      if (state.tableCombo === null) {
-        return myCards <= 8 ? 46 - combo.bombPower * 0.8 : 10 - combo.bombPower;
+    // Collect publicly revealed tribute cards currently in my hand (shedding these reveals ZERO hidden info!)
+    const publicOwnIds = new Set<string>();
+    for (const tr of state.tributeTransfers ?? []) {
+      if (tr.kind === 'tribute' && tr.receiverSeat === move.seat) {
+        publicOwnIds.add(tr.card.id);
       }
-      // Following an opponent: prioritize bombs ONLY to stop an urgent enemy or close out an endgame!
-      if (enemyUrgent) {
-        return 78 - combo.bombPower * 0.8;
-      }
-      if (myCards <= 9 && (state.tableCombo.cardCount >= 5 || state.tableCombo.mainValue >= 13)) {
-        return 38 - combo.bombPower * 0.8;
-      }
-      // Early/midgame non-urgent follow: strictly BELOW `pass` (32) so rollouts preserve bombs!
-      return 18 - combo.bombPower * 0.8;
     }
 
-    // Structural integrity penalties (protect bombs, 逢人配 wildcards, pairs & triples in playouts!)
-    let penalty = 0;
     const cardsUsed = move.cards ?? [];
     let wildsUsed = 0;
     let breaksBomb = false;
@@ -859,26 +982,80 @@ export const GuandanPlugin: GamePlugin<GuandanState> = {
       if (c.suit === 'heart' && c.rank === state.currentLevel) wildsUsed++;
       else if ((rankCounts.get(c.rank) ?? 0) >= 4) breaksBomb = true;
     }
-    if (breaksBomb) penalty += myCards <= 9 ? 20 : 52;
-    if (wildsUsed > 0) penalty += (myCards <= 8 ? 10 : 28) * wildsUsed;
+
+    // Epistemic signaling (to blind teammate) + concealment (from blind enemies)
+    const epistemicBonus = computeEpistemicMoveBonus({
+      gameId: 'guandan',
+      finished: state.finishOrder,
+      players: state.players,
+      seat: move.seat,
+      move,
+      myHand: hand,
+      isFreeLead: state.tableCombo === null,
+      partnerOwnsTable,
+      partnerCardCount: partnerCards,
+      minEnemyCardCount: minEnemyCards,
+      publiclyKnownOwnCardIds: publicOwnIds,
+      bombPower: combo.bombPower,
+      wildsUsed,
+      cardCount: combo.cardCount,
+      mainValue: combo.mainValue,
+    });
+
+    if (combo.bombPower > 0) {
+      // Never bomb your own teammate unless finishing (handled above)!
+      if (partnerOwnsTable) return -50 - combo.bombPower;
+      // On a free lead, NEVER waste a bomb early — only consider in endgame sprint (<= 8 cards)!
+      if (state.tableCombo === null) {
+        return (myCards <= 8 ? 46 - combo.bombPower * 0.8 : -24 - combo.bombPower) + epistemicBonus;
+      }
+      // Following an opponent: prioritize bombs ONLY to stop an urgent enemy or close out an endgame!
+      if (enemyUrgent) {
+        return 78 - combo.bombPower * 0.8;
+      }
+      if (myCards <= 9 && (state.tableCombo.cardCount >= 5 || state.tableCombo.mainValue >= 13)) {
+        return 38 - combo.bombPower * 0.8 + epistemicBonus * 0.5;
+      }
+      // Early/midgame non-urgent follow: strictly BELOW `pass` (32) so rollouts preserve bombs!
+      return 18 - combo.bombPower * 0.8 + epistemicBonus;
+    }
+
+    // Structural integrity penalties (protect bombs, 逢人配 wildcards, pairs, triples & Full House kickers!)
+    let penalty = 0;
+    if (breaksBomb) penalty += myCards <= 9 ? 20 : 55;
+    if (wildsUsed > 0) penalty += (myCards <= 8 ? 10 : 32) * wildsUsed;
     if (combo.type === 'single' && myCards > 6 && cardsUsed.length === 1 && wildsUsed === 0) {
       const cnt = rankCounts.get(cardsUsed[0].rank) ?? 1;
-      if (cnt === 2) penalty += 15;
-      else if (cnt === 3) penalty += 22;
+      if (cnt === 2) penalty += 16;
+      else if (cnt === 3) penalty += 24;
     }
     if (combo.type === 'pair' && myCards > 6 && cardsUsed.length === 2 && wildsUsed === 0) {
-      if ((rankCounts.get(cardsUsed[0].rank) ?? 2) === 3) penalty += 14;
+      if ((rankCounts.get(cardsUsed[0].rank) ?? 2) === 3) penalty += 15;
+    }
+    // CRITICAL: Penalize throwing high-rank kickers (e.g. Pair of As/2s/Jokers) in Full Houses!
+    if (combo.type === 'full_house' && cardsUsed.length === 5) {
+      let totalStr = 0;
+      for (const c of cardsUsed) totalStr += getGuandanRankStrength(c.rank, state.currentLevel);
+      const kickerStrEst = (totalStr - combo.mainValue * 3) / 2;
+      penalty += Math.max(0, kickerStrEst - 5) * 2.2;
+      // Also penalize breaking a triple to serve as a Full House pair kicker!
+      const usedCounts = new Map<number, number>();
+      for (const c of cardsUsed) usedCounts.set(c.rank, (usedCounts.get(c.rank) ?? 0) + 1);
+      for (const [r, u] of usedCounts.entries()) {
+        if (u === 2 && (rankCounts.get(r) ?? 0) === 3) penalty += 14;
+      }
     }
 
     // Free lead: prefer multi-card low-to-mid combos (shedding straights/plates/tubes/full-houses cleanly)
     if (state.tableCombo === null) {
-      return 62 + combo.cardCount * 6.5 - combo.mainValue * 1.4 - penalty;
+      const highLeadPen = combo.mainValue >= 12 && myCards > 8 ? (combo.mainValue - 11) * 4.5 : 0;
+      return 62 + combo.cardCount * 6.5 - combo.mainValue * 1.6 - penalty - highLeadPen + epistemicBonus;
     }
 
     // Following: prefer smallest winning combo (or high blocking single if enemy urgent)
     if (enemyUrgent && combo.type === 'single') {
-      return 74 + combo.mainValue * 1.2 - penalty * 0.5;
+      return 74 + combo.mainValue * 1.2 - penalty * 0.5 + epistemicBonus;
     }
-    return 72 - combo.mainValue * 1.8 + combo.cardCount * 3 - penalty;
+    return 72 - combo.mainValue * 1.8 + combo.cardCount * 3 - penalty + epistemicBonus;
   },
 };

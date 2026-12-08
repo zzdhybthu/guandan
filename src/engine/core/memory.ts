@@ -87,9 +87,15 @@ export interface DeterminizeWorldParams {
   extraKnownHiddenCards?: readonly Card[];
   /** Number of unknown hidden cards outside player hands that must be sampled from the unseen pool (e.g., 8 buried cards in Bashifen for defenders) */
   unknownBottomCount?: number;
+  /** Relative prior for a card being buried, after enforcing public constraints. */
+  bottomWeight?: (card: Card) => number;
   /** Publicly known cards pinned inside a hidden seat's hand (e.g., still-unplayed revealed bottom cards in Dou Dizhu) */
   pinnedHiddenCardsBySeat?: Record<number, readonly Card[]>;
-  voidSuitsBySeat?: Record<number, Suit[]>;
+  /** Known possible owners, e.g. a declared banker card can also be buried (-1). */
+  possibleOwners?: ReadonlyMap<string, readonly number[]>;
+  voidSuitsBySeat?: CardMemory['voidSuitsBySeat'];
+  /** A forced shortfall when following pairs proves no pair remains in that suit. */
+  pairlessSuitsBySeat?: ReadonlyArray<ReadonlySet<Suit | 'trump'>>;
   isTrumpSuitFn?: (card: Card) => boolean;
   /** Optional soft card-counting inference: highest single strength a hidden seat passed on (against enemy) */
   passedMaxSingleStrengthBySeat?: Record<number, number>;
@@ -121,8 +127,11 @@ export function determinizeWorld(params: DeterminizeWorldParams): DeterminizeWor
     playedCardIds,
     extraKnownHiddenCards = [],
     unknownBottomCount = 0,
+    bottomWeight,
     pinnedHiddenCardsBySeat = {},
+    possibleOwners,
     voidSuitsBySeat = {},
+    pairlessSuitsBySeat,
     isTrumpSuitFn,
     passedMaxSingleStrengthBySeat = {},
     cardSingleStrengthFn,
@@ -163,87 +172,92 @@ export function determinizeWorld(params: DeterminizeWorldParams): DeterminizeWor
     pool[j] = tmp;
   }
 
-  // Reserve `unknownBottomCount` cards from the shuffled unseen pool first (if hidden buried bottom exists)
-  const sampledBottom: Card[] = [];
-  const seatPool: Card[] = [];
-  if (unknownBottomCount > 0) {
-    // Only take what leaves exact sum of hidden seat needs!
-    const totalSeatNeed = hiddenSeats.reduce((acc, s) => acc + need[s], 0);
-    const takeBottom = Math.min(unknownBottomCount, Math.max(0, pool.length - totalSeatNeed));
-    for (let i = 0; i < takeBottom; i++) sampledBottom.push(pool[i]);
-    for (let i = takeBottom; i < pool.length; i++) seatPool.push(pool[i]);
-  } else {
-    seatPool.push(...pool);
+  // Deal the bottom in the same matching as the seats. Reserving it first can
+  // strand a card that every remaining seat is publicly known to be void in.
+  const seats = hiddenSeats.filter((s) => need[s] > 0);
+  const capacity = seats.map((s) => need[s]);
+  const totalNeeded = capacity.reduce((sum, n) => sum + n, 0);
+  const bottomSize = Math.min(unknownBottomCount, Math.max(0, pool.length - totalNeeded));
+  if (bottomSize > 0) {
+    seats.push(-1);
+    capacity.push(bottomSize);
   }
+  const buckets = seats.map((): Card[] => []);
+  const suitOf = (card: Card) => isTrumpSuitFn?.(card) ? 'trump' : card.suit;
+  const pairless = seats.map(s => pairlessSuitsBySeat?.[s]);
+  const sameFace = (a: Card, b: Card) => a.suit === b.suit && a.rank === b.rank;
+  const allows = (i: number, c: Card) => {
+    const owners = possibleOwners?.get(c.id);
+    return (!owners || owners.includes(seats[i])) && !voidSuitsBySeat[seats[i]]?.includes(suitOf(c));
+  };
+  const constrained = Boolean(possibleOwners?.size) || seats.some((s) => voidSuitsBySeat[s]?.length);
+  const eligibleCount = (card: Card) => seats.reduce((n, _, i) => n + Number(allows(i, card)), 0);
+  if (constrained) pool.sort((a, b) => eligibleCount(a) - eligibleCount(b));
 
-  const isSuitDisallowed = (seat: number, card: Card): boolean => {
-    const voids = voidSuitsBySeat[seat];
-    if (!voids || voids.length === 0) return false;
-    // If card is trump (e.g., level card of a void natural suit in Bashifen), it is NOT of that natural suit!
-    if (isTrumpSuitFn && isTrumpSuitFn(card)) return false;
-    return voids.includes(card.suit);
+  function clash(i: number, c: Card) {
+    if (!pairless[i]?.has(suitOf(c))) return -1;
+    return buckets[i].findIndex(other => sameFace(other, c));
+  }
+  // An ownership slot with a pair restriction has capacity one per face.
+  // Augment through its existing twin or through a full seat. Track the two
+  // kinds of nodes separately, as one seat can participate in both ways.
+  const relocate = (card: Card, fullSeats: Set<number>, faceSlots: Set<string>, visited: Set<string>): boolean => {
+    if (visited.has(card.id)) return false;
+    visited.add(card.id);
+    for (let i = 0; i < seats.length; i++) {
+      if (!allows(i, card)) continue;
+      if (pairless[i]?.has(suitOf(card))) {
+        if (result[seats[i]].some(c => sameFace(c, card))) continue;
+        const key = i + '/' + card.suit + card.rank;
+        if (faceSlots.has(key)) continue;
+        faceSlots.add(key);
+        const twin = clash(i, card);
+        if (twin >= 0) {
+          if (relocate(buckets[i][twin], fullSeats, faceSlots, visited)) {
+            buckets[i][twin] = card;
+            return true;
+          }
+          continue;
+        }
+      }
+      if (fullSeats.has(i)) continue;
+      fullSeats.add(i);
+      if (buckets[i].length < capacity[i]) {
+        buckets[i].push(card);
+        return true;
+      }
+      for (let j = 0; j < buckets[i].length; j++) {
+        if (relocate(buckets[i][j], fullSeats, faceSlots, visited)) {
+          buckets[i][j] = card;
+          return true;
+        }
+      }
+    }
+    return false;
   };
 
-  const isSoftDisfavored = (seat: number, card: Card): boolean => {
-    const maxPassed = passedMaxSingleStrengthBySeat[seat];
-    if (maxPassed === undefined || !cardSingleStrengthFn) return false;
-    return cardSingleStrengthFn(card) > maxPassed;
-  };
-
-  // Order hidden seats by most constraints first (void suits + pass signals) for clean satisfaction
-  const orderedHidden = hiddenSeats.slice().sort((a, b) => {
-    const cA = (voidSuitsBySeat[a]?.length ?? 0) * 3 + (passedMaxSingleStrengthBySeat[a] !== undefined ? 1 : 0);
-    const cB = (voidSuitsBySeat[b]?.length ?? 0) * 3 + (passedMaxSingleStrengthBySeat[b] !== undefined ? 1 : 0);
-    return cB - cA;
+  const slots = totalNeeded + bottomSize;
+  for (const card of pool.slice(0, slots)) {
+    let weightSum = 0;
+    let destination = -1;
+    for (let i = 0; i < seats.length; i++) {
+      const free = capacity[i] - buckets[i].length;
+      if (!free || (constrained && !allows(i, card))) continue;
+      if (pairless[i]?.has(suitOf(card)) &&
+          (clash(i, card) >= 0 || result[seats[i]].some(c => sameFace(c, card)))) continue;
+      const passed = passedMaxSingleStrengthBySeat[seats[i]];
+      // Passing is optional. Even a seat which passed on a low single can
+      // hold a higher single, e.g. as part of a bomb or to keep an entry.
+      const discouraged = passed !== undefined && cardSingleStrengthFn && cardSingleStrengthFn(card) > passed;
+      const weight = free * (discouraged ? 0.72 : 1) * (seats[i] === -1 && bottomWeight ? bottomWeight(card) : 1);
+      weightSum += weight;
+      if (rng() * weightSum < weight) destination = i;
+    }
+    if (destination >= 0) buckets[destination].push(card);
+    else if (!relocate(card, new Set(), new Set(), new Set())) throw new Error('No deal satisfies the public card constraints and remaining counts');
+  }
+  seats.forEach((s, i) => {
+    if (s >= 0) result[s].push(...buckets[i]);
   });
-
-  // Pass 1: assign cards respecting BOTH hard void constraints AND soft pass signals
-  const deferredSoft: Card[] = [];
-  for (const card of seatPool) {
-    let placed = false;
-    for (const s of orderedHidden) {
-      if (need[s] <= 0) continue;
-      if (!isSuitDisallowed(s, card) && !isSoftDisfavored(s, card)) {
-        result[s].push(card);
-        need[s]--;
-        placed = true;
-        break;
-      }
-    }
-    if (!placed) deferredSoft.push(card);
-  }
-
-  // Pass 2: assign remaining cards respecting hard void constraints (relaxing soft pass signal)
-  const unassigned: Card[] = [];
-  for (const card of deferredSoft) {
-    let placed = false;
-    for (const s of orderedHidden) {
-      if (need[s] <= 0) continue;
-      if (!isSuitDisallowed(s, card)) {
-        result[s].push(card);
-        need[s]--;
-        placed = true;
-        break;
-      }
-    }
-    if (!placed) unassigned.push(card);
-  }
-
-  // Pass 3: swap-repair or fallback fill if hard constraints were over-constrained
-  let uIdx = 0;
-  for (const s of hiddenSeats) {
-    while (need[s] > 0 && uIdx < unassigned.length) {
-      result[s].push(unassigned[uIdx++]);
-      need[s]--;
-    }
-  }
-
-  return { hands: result, sampledBottom };
-}
-
-/**
- * Backwards-compatible wrapper returning sampled hands only.
- */
-export function determinizeHands(params: DeterminizeWorldParams): Card[][] {
-  return determinizeWorld(params).hands;
+  return { hands: result, sampledBottom: bottomSize ? buckets[buckets.length - 1] : [] };
 }

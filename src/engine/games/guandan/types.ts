@@ -49,12 +49,17 @@ export interface GuandanRoundResult {
   isDoubleDown: boolean;
   nextTeamLevels: [Rank, Rank];
   nextBankerTeam: 0 | 1;
+  nextAceAttempts: [number, number];
+  /** Set when the A-level team clears A (winning without partner finishing 4th) -> full match victory! */
+  matchWinnerTeam?: 0 | 1;
+  aceResetToTwo?: boolean;
   summary: string;
 }
 
 export interface GuandanCarryOver {
   teamLevels: [Rank, Rank];
   bankerTeam: 0 | 1;
+  aceAttempts?: [number, number];
   roundNumber: number;
   prevFinishOrder?: number[];
   enableTribute: boolean;
@@ -67,6 +72,8 @@ export interface GuandanState {
   players: PlayerMeta[];
   teamLevels: [Rank, Rank];
   bankerTeam: 0 | 1;
+  /** Number of failed A-level attempts per team [team0, team1]; 3 failed attempts resets that team to 2! */
+  aceAttempts?: [number, number];
   currentLevel: Rank;
   enableTribute: boolean;
 

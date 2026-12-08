@@ -14,6 +14,37 @@ import {
   TUBE_WINDOWS,
 } from './rules';
 
+const comboCache = new WeakMap<readonly Card[], Map<string, GuandanCombo[]>>();
+const shortHands = new WeakMap<readonly Card[], { level: Rank; leads: GuandanCombo[] }>();
+
+// At a short-handed table, different uses of a wild card or different suits
+// of the same rank can leave a completely different last lead. Check those
+// allocations by their physical faces. Interchanging two deck copies is free.
+function shortEndgameLeads(hand: readonly Card[], level: Rank) {
+  const saved = shortHands.get(hand);
+  if (saved?.level === level) return saved.leads;
+  const wilds = hand.filter(c => isGuandanWildcard(c, level)).length;
+  const flushPossible = NATURAL_SUITS.some(suit =>
+    hand.filter(c => c.suit === suit && !isGuandanWildcard(c, level)).length + wilds >= 5);
+  if (!wilds && !flushPossible) {
+    const leads = generateGuandanCombos(hand, level, null);
+    shortHands.set(hand, { level, leads });
+    return leads;
+  }
+  const leads: GuandanCombo[] = [];
+  const faces = hand.map(c => isGuandanWildcard(c, level) ? 'wild' : (flushPossible ? c.suit : '') + c.rank);
+  const seen = new Set<string>();
+  for (let mask = 1; mask < 2 ** hand.length; mask++) {
+    const key = faces.filter((_, i) => mask & (1 << i)).sort().join('/');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const cards = hand.filter((_, i) => mask & (1 << i));
+    leads.push(...analyzeGuandanCombo(cards, level));
+  }
+  shortHands.set(hand, { level, leads });
+  return leads;
+}
+
 /**
  * Generates tactically complete legal candidate combos from a hand for Guandan.
  * - Deduplicates identical rank/type combos (e.g., playing ♠7 vs ♣7 as single when both are equivalent)
@@ -25,6 +56,13 @@ export function generateGuandanCombos(
   level: Rank,
   target: GuandanCombo | null,
 ): GuandanCombo[] {
+  // An unchanged hand recurs across sibling branches and on forced passes.
+  // Keep the level and every comparison-relevant target field in the key.
+  const key = level + '/' + (target ? target.type + '/' + target.mainValue + '/' + target.bombPower + '/' + target.cardCount : 'lead');
+  let byTarget = comboCache.get(hand);
+  const found = byTarget?.get(key);
+  if (found) return found;
+  if (!byTarget) { byTarget = new Map(); comboCache.set(hand, byTarget); }
   const wilds = hand.filter((c) => isGuandanWildcard(c, level));
   const normals = hand.filter((c) => !isGuandanWildcard(c, level));
   const wMax = wilds.length;
@@ -34,6 +72,30 @@ export function generateGuandanCombos(
     const arr = byRank.get(c.rank) ?? [];
     arr.push(c);
     byRank.set(c.rank, arr);
+  }
+
+  // When two cards have the same rank, spend the copy outside a natural
+  // straight flush first. The flush itself is generated separately below.
+  const protectedIds = new Set<string>();
+  const flushRanks = new Map<Suit, Map<Rank, Card>>();
+  for (const suit of NATURAL_SUITS) {
+    const suitCards = normals.filter((c) => c.suit === suit);
+    if (suitCards.length + wMax < 5) continue;
+    const first = new Map<Rank, Card>();
+    for (const c of suitCards) if (!first.has(c.rank)) first.set(c.rank, c);
+    if (first.size + wMax < 5) continue;
+    flushRanks.set(suit, first);
+    if (first.size < 5) continue;
+    // Protect the same physical copy selected by the original ordering.
+    const ranks = new Map(suitCards.map((c) => [c.rank, c]));
+    for (const win of STRAIGHT_WINDOWS) {
+      if (win.ranks.every((r) => ranks.has(r))) {
+        for (const r of win.ranks) protectedIds.add(ranks.get(r)!.id);
+      }
+    }
+  }
+  if (protectedIds.size) {
+    for (const group of byRank.values()) group.sort((a, b) => Number(protectedIds.has(a.id)) - Number(protectedIds.has(b.id)));
   }
 
   const combos: GuandanCombo[] = [];
@@ -57,6 +119,7 @@ export function generateGuandanCombos(
 
   const wantNormalType = target && target.bombPower === 0 ? target.type : null;
   const needAllNormalTypes = target === null;
+  const floor = target?.mainValue ?? -1;
 
   // Helper to pick non-wildcard cards of rank r
   const pickRank = (r: Rank, count: number): Card[] | null => {
@@ -68,9 +131,9 @@ export function generateGuandanCombos(
   // 1. SINGLES
   if (needAllNormalTypes || wantNormalType === 'single') {
     for (const [r, arr] of byRank.entries()) {
-      tryAdd([arr[0]]);
+      if (getGuandanRankStrength(r, level) > floor) tryAdd([arr[0]]);
     }
-    if (wMax > 0) {
+    if (wMax > 0 && getGuandanRankStrength(level, level) > floor) {
       tryAdd([wilds[0]]);
     }
   }
@@ -78,6 +141,7 @@ export function generateGuandanCombos(
   // 2. PAIRS
   if (needAllNormalTypes || wantNormalType === 'pair') {
     for (const [r, arr] of byRank.entries()) {
+      if (getGuandanRankStrength(r, level) <= floor) continue;
       if (arr.length >= 2) {
         tryAdd(arr.slice(0, 2));
       } else if (arr.length === 1 && wMax >= 1 && r < 15) {
@@ -92,7 +156,7 @@ export function generateGuandanCombos(
   // 3. TRIPLES
   if (needAllNormalTypes || wantNormalType === 'triple') {
     for (const [r, arr] of byRank.entries()) {
-      if (r >= 15) continue;
+      if (r >= 15 || getGuandanRankStrength(r, level) <= floor) continue;
       if (arr.length >= 3) {
         tryAdd(arr.slice(0, 3));
       } else if (arr.length === 2 && wMax >= 1) {
@@ -110,7 +174,7 @@ export function generateGuandanCombos(
     const pairs: { r: Rank; cards: Card[]; wUsed: number }[] = [];
 
     for (const [r, arr] of byRank.entries()) {
-      if (r < 15) {
+      if (r < 15 && getGuandanRankStrength(r, level) > floor) {
         if (arr.length >= 3) triples.push({ r, cards: arr.slice(0, 3), wUsed: 0 });
         else if (arr.length === 2 && wMax >= 1) triples.push({ r, cards: [arr[0], arr[1], wilds[0]], wUsed: 1 });
         else if (arr.length === 1 && wMax >= 2) triples.push({ r, cards: [arr[0], wilds[0], wilds[1]], wUsed: 2 });
@@ -132,7 +196,6 @@ export function generateGuandanCombos(
     });
 
     for (const tr of triples) {
-      let attached = 0;
       for (const pr of pairs) {
         if (pr.r === tr.r) continue;
         if (tr.wUsed + pr.wUsed > wMax) continue;
@@ -142,12 +205,7 @@ export function generateGuandanCombos(
           ...tr.cards.filter((c) => !isGuandanWildcard(c, level)),
           ...pr.cards.filter((c) => !isGuandanWildcard(c, level)),
         ];
-        const totalCards = normalCards.length + wildSlice.length;
-        const finishesHand = totalCards === hand.length;
-        if (attached < 5 || finishesHand) {
-          tryAdd([...normalCards, ...wildSlice], `fh:${tr.r}:${pr.r}`);
-          attached++;
-        }
+        tryAdd([...normalCards, ...wildSlice], `fh:${tr.r}:${pr.r}`);
       }
     }
   }
@@ -155,6 +213,7 @@ export function generateGuandanCombos(
   // 5. STRAIGHTS (顺子, 5 consecutive)
   if (needAllNormalTypes || wantNormalType === 'straight') {
     for (const win of STRAIGHT_WINDOWS) {
+      if (win.high <= floor) continue;
       const picked: Card[] = [];
       let missing = 0;
       for (const r of win.ranks) {
@@ -166,6 +225,14 @@ export function generateGuandanCombos(
         }
       }
       if (missing <= wMax) {
+        // The rules classify five suited ranks as a bomb. A different
+        // physical copy can follow an ordinary straight without bombing.
+        if (picked.every(card => card.suit === picked[0].suit)) {
+          const index = picked.findIndex(card => byRank.get(card.rank)!.some(c => c.suit !== card.suit));
+          if (index < 0) continue;
+          const original = picked[index];
+          picked[index] = byRank.get(original.rank)!.find(c => c.suit !== original.suit)!;
+        }
         const cards = [...picked, ...wilds.slice(0, missing)];
         tryAdd(cards, `st:${win.high}`);
       }
@@ -175,6 +242,7 @@ export function generateGuandanCombos(
   // 6. PLATES (三连对 / 木板)
   if (needAllNormalTypes || wantNormalType === 'plate') {
     for (const win of PLATE_WINDOWS) {
+      if (win.high <= floor) continue;
       const picked: Card[] = [];
       let missing = 0;
       for (const r of win.ranks) {
@@ -192,6 +260,7 @@ export function generateGuandanCombos(
   // 7. TUBES (钢板 / 三同连张)
   if (needAllNormalTypes || wantNormalType === 'tube') {
     for (const win of TUBE_WINDOWS) {
+      if (win.high <= floor) continue;
       const picked: Card[] = [];
       let missing = 0;
       for (const r of win.ranks) {
@@ -212,6 +281,7 @@ export function generateGuandanCombos(
     const maxLen = arr.length + wMax;
     if (maxLen < 4) continue;
     for (let len = 4; len <= maxLen; len++) {
+      if (target && (len < target.bombPower || len === target.bombPower && getGuandanRankStrength(r, level) <= floor)) continue;
       const useNatural = Math.min(arr.length, len);
       const useWild = len - useNatural;
       if (useWild > wMax) continue;
@@ -220,19 +290,12 @@ export function generateGuandanCombos(
   }
 
   // 9. STRAIGHT FLUSHES (同花顺) — bombPower 5.5
-  const bySuitRank = new Map<string, Card>();
-  for (const c of normals) {
-    if (c.suit !== 'joker') {
-      const key = `${c.suit}:${c.rank}`;
-      if (!bySuitRank.has(key)) bySuitRank.set(key, c);
-    }
-  }
-  for (const suit of NATURAL_SUITS) {
+  for (const [suit, ranks] of flushRanks) {
     for (const win of STRAIGHT_WINDOWS) {
       const picked: Card[] = [];
       let missing = 0;
       for (const r of win.ranks) {
-        const c = bySuitRank.get(`${suit}:${r}`);
+        const c = ranks.get(r);
         if (c) picked.push(c);
         else missing++;
       }
@@ -249,6 +312,7 @@ export function generateGuandanCombos(
     tryAdd([...sj, ...bj], 'four_kings');
   }
 
+  byTarget.set(key, combos);
   return combos;
 }
 
@@ -258,7 +322,10 @@ export function generateGuandanCombos(
  * Plates (木板), Straights (顺子), Triples/Full Houses, Pairs, and Singles so AI
  * values intact multi-card structures and avoids needlessly tearing apart straights/plates/tubes!
  */
+const handScores = new WeakMap<readonly Card[], { level: Rank; score: number }>();
 export function evaluateGuandanHand(hand: readonly Card[], level: Rank): number {
+  const cached = handScores.get(hand);
+  if (cached?.level === level) return cached.score;
   if (hand.length === 0) return 210; // Finished!
 
   let wilds = 0;
@@ -433,7 +500,9 @@ export function evaluateGuandanHand(hand: readonly Card[], level: Rank): number 
   turns = Math.max(1, turns - wilds * 0.85);
 
   // Score favors fewer turns, fewer remaining cards, intact structures, and higher control
-  return 115 - turns * 12 - hand.length * 1.35 + controlBonus + nearBombBonus - pairStarvationPenalty;
+  const score = 115 - turns * 12 - hand.length * 1.35 + controlBonus + nearBombBonus - pairStarvationPenalty;
+  handScores.set(hand, { level, score });
+  return score;
 }
 
 /**
@@ -488,7 +557,10 @@ export function generateGuandanMoves(state: GuandanState, seat: number): GameMov
   if (hand.length === 0) return [];
 
   const isFreeLead = state.tableCombo === null;
-  const combos = generateGuandanCombos(hand, state.currentLevel, state.tableCombo);
+  const short = hand.length <= 8 && state.hands.reduce((n, h) => n + h.length, 0) <= 18;
+  const combos = short
+    ? shortEndgameLeads(hand, state.currentLevel).filter(c => canGuandanBeat(c, state.tableCombo))
+    : generateGuandanCombos(hand, state.currentLevel, state.tableCombo);
   const moves: GameMove[] = [];
 
   for (const combo of combos) {
@@ -510,4 +582,42 @@ export function generateGuandanMoves(state: GuandanState, seat: number): GameMov
   }
 
   return moves;
+}
+
+/** Before head is decided, an ordinary straight left for the next turn may
+ * be unable to follow. The same ranks kept suited can finish over a bomb. */
+export function preserveFlushFinish(state: GuandanState, seat: number, moves: GameMove[]): GameMove[] {
+  const hand = state.hands[seat], level = state.currentLevel;
+  if (state.phase !== 'playing' || state.finishOrder.length || hand.length < 6 || hand.length > 10 ||
+    !hand.some(c => isGuandanWildcard(c, level)) || state.hands.reduce((n, h) => n + h.length, 0) <= 18) return moves;
+  const flushes = moves.filter(m => (m.meta?.combo as GuandanCombo | undefined)?.type === 'straight_flush');
+  if (!flushes.length) return moves;
+
+  const byFace = (combo: GuandanCombo) => combo.interpretationKey + '/' +
+    combo.cards.map(c => c.suit + c.rank).sort().join(',');
+  const byRank = (combo: GuandanCombo) => combo.interpretationKey + '/' +
+    combo.cards.map(c => isGuandanWildcard(c, level) ? 'wild' : c.rank).sort().join(',');
+  const spentCount = hand.length - 5;
+  const seen = new Set(moves.filter(m => m.cards?.length === spentCount).map(m => byFace(m.meta!.combo as GuandanCombo)));
+  const replacements = new Map<string, GameMove>();
+  for (const flush of flushes) {
+    const kept = new Set(flush.cards!.map(c => c.id));
+    const cards = hand.filter(c => !kept.has(c.id));
+    for (const combo of analyzeGuandanCombo(cards, level)) {
+      if (!canGuandanBeat(combo, state.tableCombo)) continue;
+      const face = byFace(combo);
+      if (seen.has(face)) continue;
+      seen.add(face);
+      replacements.set(byRank(combo), { type: 'play', seat, cards, meta: { combo }, label: combo.label });
+    }
+  }
+  if (!replacements.size) return moves;
+  return moves.map(move => {
+    if (move.cards?.length !== spentCount) return move;
+    const replacement = replacements.get(byRank(move.meta!.combo as GuandanCombo));
+    if (!replacement) return move;
+    const spent = new Set(move.cards.map(c => c.id));
+    const remaining = hand.filter(c => !spent.has(c.id));
+    return analyzeGuandanCombo(remaining, level).some(c => c.type === 'straight') ? replacement : move;
+  });
 }

@@ -3,3 +3,7 @@ dist/
 .DS_Store
 *.log
 .vite/
+/artifacts/ai/
+__pycache__/
+*.pyc
+*.tsbuildinfo

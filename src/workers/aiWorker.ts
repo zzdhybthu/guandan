@@ -1,65 +1,33 @@
-import { AnyGameState, getGamePlugin } from '../engine';
-import {
-  evaluateRootShard,
-  ShardWorkResult,
-  ShardWorkSpec,
-  solveBestMove,
-  SolveOptions,
-  SolveResult,
-} from '../engine/ai/solver';
-import { GameId } from '../engine/core/types';
+import { getGamePlugin, type AnyGameState } from '../engine';
+import { evaluateRootShard, type ShardWorkResult, type ShardWorkSpec } from '../engine/ai/solver';
+import type { GameId } from '../engine/core/types';
+import { setTractorWeights } from '../engine/games/bashifen/ai/networkWeights.browser';
 
-export type AIWorkerRequest =
-  | {
-      kind: 'full';
-      requestId: number;
-      gameId: GameId;
-      state: AnyGameState;
-      seat: number;
-      options: SolveOptions;
-    }
-  | {
-      kind: 'shard';
-      requestId: number;
-      gameId: GameId;
-      state: AnyGameState;
-      seat: number;
-      spec: ShardWorkSpec;
-    };
+export interface AIWorkerRequest {
+  requestId: number;
+  gameId: GameId;
+  state: AnyGameState;
+  seat: number;
+  deadline: number;
+  spec: ShardWorkSpec;
+  tractorModel?: Parameters<typeof setTractorWeights>[0];
+}
 
 export type AIWorkerResponse =
-  | {
-      kind: 'full';
-      requestId: number;
-      result?: SolveResult;
-      error?: string;
-    }
-  | {
-      kind: 'shard';
-      requestId: number;
-      shardResult?: ShardWorkResult;
-      error?: string;
-    };
+  | { requestId: number; shardResult: ShardWorkResult }
+  | { requestId: number; error: string };
 
 self.onmessage = (event: MessageEvent<AIWorkerRequest>) => {
-  const msg = event.data;
+  const { requestId, gameId, state, seat, deadline, spec, tractorModel } = event.data;
+  let response: AIWorkerResponse;
   try {
-    const plugin = getGamePlugin(msg.gameId);
-    if (msg.kind === 'shard') {
-      const shardResult = evaluateRootShard(plugin, msg.state, msg.seat, msg.spec);
-      const resp: AIWorkerResponse = { kind: 'shard', requestId: msg.requestId, shardResult };
-      self.postMessage(resp);
-    } else {
-      const result = solveBestMove(plugin, msg.state, msg.seat, msg.options);
-      const resp: AIWorkerResponse = { kind: 'full', requestId: msg.requestId, result };
-      self.postMessage(resp);
-    }
-  } catch (err) {
-    const resp: AIWorkerResponse = {
-      kind: msg.kind,
-      requestId: msg.requestId,
-      error: err instanceof Error ? err.message : String(err),
-    };
-    self.postMessage(resp);
+    if (tractorModel) setTractorWeights(tractorModel);
+    const shardResult = evaluateRootShard(getGamePlugin(gameId), state, seat, {
+      ...spec, timeBudgetMs: Math.max(1, deadline - Date.now()),
+    });
+    response = { requestId, shardResult };
+  } catch (error) {
+    response = { requestId, error: error instanceof Error ? error.message : String(error) };
   }
+  self.postMessage(response);
 };

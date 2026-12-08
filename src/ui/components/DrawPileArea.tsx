@@ -25,6 +25,7 @@ interface DrawPileAreaProps {
   onToggleAutoFlip: () => void;
   onToggleAutoDeal: () => void;
   /** Bashifen only: available trump declarations during drawing */
+  recommendTrump?: () => string;
   bashifenDeclarations?: BashifenDeclaration[];
   currentBashifenDecl?: BashifenDeclaration | null;
   bashifenLevel?: number;
@@ -47,11 +48,17 @@ export const DrawPileArea: React.FC<DrawPileAreaProps> = ({
   onPlacePendingAtCursor,
   onToggleAutoFlip,
   onToggleAutoDeal,
+  recommendTrump,
   bashifenDeclarations = [],
   currentBashifenDecl,
   bashifenLevel,
   onDeclareTrump,
 }) => {
+  const [showDeclarationHint, setShowDeclarationHint] = React.useState(false);
+  const declarationHint = recommendTrump && <button type="button" aria-pressed={showDeclarationHint}
+    onClick={() => setShowDeclarationHint(v => !v)} className="px-2 py-1 text-xs text-amber-200 underline">
+    {showDeclarationHint ? recommendTrump() : '亮主提示'}
+  </button>;
   const layers = Math.max(1, Math.min(7, Math.ceil(remainingInPile / 15)));
   const vp = useViewport();
   const isCompactLandscape = vp.isCompactHeight;
@@ -182,6 +189,7 @@ export const DrawPileArea: React.FC<DrawPileAreaProps> = ({
         {/* Bashifen compact declaration pill in landscape */}
         {bashifenDeclarations.length > 0 && onDeclareTrump && (
           <div className="flex items-center gap-1 px-2 py-1 rounded-xl salon-glass border-rose-300/50">
+            {declarationHint}
             {bashifenDeclarations.slice(0, 2).map((decl, i) => {
               const label =
                 decl.suit === 'joker'
@@ -317,6 +325,7 @@ export const DrawPileArea: React.FC<DrawPileAreaProps> = ({
           <span className="text-xs font-bold text-amber-200 mr-1">
             {currentBashifenDecl ? '可反主：' : '可亮主：'}
           </span>
+          {declarationHint}
           {bashifenDeclarations.map((decl, i) => {
             const label =
               decl.suit === 'joker'

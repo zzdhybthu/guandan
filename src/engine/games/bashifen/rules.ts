@@ -13,6 +13,13 @@ export function getCardPoints(card: Card): number {
   return 0;
 }
 
+export function getBashifenLevelGain(defenderPoints: number) {
+  if (defenderPoints === 0) return 3;
+  if (defenderPoints < 40) return 2;
+  if (defenderPoints < 80) return 1;
+  return Math.floor((defenderPoints - 80) / 40);
+}
+
 export function sumPoints(cards: readonly Card[]): number {
   let total = 0;
   for (const c of cards) total += getCardPoints(c);
@@ -75,6 +82,12 @@ export function decomposeSameSuit(
   level: Rank,
   trumpSuit: Suit | null,
 ): BashifenComponent[] {
+  if (cards.length === 1) {
+    return [{ type: 'single', tractorLen: 0, orderValue: getBashifenOrderValue(cards[0], level, trumpSuit), cards: [cards[0]] }];
+  }
+  if (cards.length === 2 && cards[0].rank === cards[1].rank && cards[0].suit === cards[1].suit) {
+    return [{ type: 'pair', tractorLen: 1, orderValue: getBashifenOrderValue(cards[0], level, trumpSuit), cards: cards.slice() }];
+  }
   const byExact = new Map<string, Card[]>();
   for (const c of cards) {
     const k = exactCardKey(c);
@@ -166,8 +179,8 @@ export function analyzeBashifenPlay(
     };
   }
 
-  const effSuits = new Set(cards.map((c) => getEffectiveSuit(c, level, trumpSuit)));
-  if (effSuits.size > 1) {
+  const effSuit = getEffectiveSuit(cards[0], level, trumpSuit);
+  if (cards.some(c => getEffectiveSuit(c, level, trumpSuit) !== effSuit)) {
     return {
       valid: false,
       effectiveSuit: 'mixed',
@@ -179,7 +192,6 @@ export function analyzeBashifenPlay(
     };
   }
 
-  const effSuit = Array.from(effSuits)[0];
   const suitPrefix = effSuit === 'trump' ? '主' : SUIT_SYMBOLS[effSuit];
   const components = decomposeSameSuit(cards, level, trumpSuit);
 
@@ -406,42 +418,22 @@ export function canRuffLead(
  * Returns index into `plays` of the winning play (first player wins ties!).
  */
 export function determineBashifenTrickWinner(plays: readonly BashifenTrickPlay[]): number {
-  const lead = plays[0];
-  let bestIdx = 0;
-  let bestIsTrump = lead.analysis.effectiveSuit === 'trump';
-  let bestVal = getMainComparisonValue(lead.analysis, lead.analysis);
-
+  const lead = plays[0].analysis;
+  let best = 0;
+  let strength = getBashifenTrickStrength(lead, lead);
   for (let i = 1; i < plays.length; i++) {
-    const cur = plays[i];
-    const sameAsLeadSuit = cur.analysis.effectiveSuit === lead.analysis.effectiveSuit;
-
-    if (lead.analysis.effectiveSuit === 'trump') {
-      if (!sameAsLeadSuit) continue;
-      if (!matchesLeadStructure(cur.analysis, lead.analysis)) continue;
-      const val = getMainComparisonValue(cur.analysis, lead.analysis);
-      if (val > bestVal) {
-        bestIdx = i;
-        bestVal = val;
-      }
-    } else {
-      // Non-trump lead
-      if (cur.analysis.effectiveSuit === 'trump' && canRuffLead(cur.analysis, lead.analysis)) {
-        const val = getMainComparisonValue(cur.analysis, lead.analysis);
-        if (!bestIsTrump || val > bestVal) {
-          bestIdx = i;
-          bestIsTrump = true;
-          bestVal = val;
-        }
-      } else if (!bestIsTrump && sameAsLeadSuit && matchesLeadStructure(cur.analysis, lead.analysis)) {
-        const val = getMainComparisonValue(cur.analysis, lead.analysis);
-        if (val > bestVal) {
-          bestIdx = i;
-          bestVal = val;
-        }
-      }
-    }
+    const next = getBashifenTrickStrength(plays[i].analysis, lead);
+    if (next > strength) { best = i; strength = next; }
   }
-  return bestIdx;
+  return best;
+}
+
+/** Compare equal-size plays against the same lead. A legal ruff outranks
+ * every ordinary card (whose order value is at most 16). Ties stay put. */
+export function getBashifenTrickStrength(play: BashifenPlayAnalysis, lead: BashifenPlayAnalysis): number {
+  if (play !== lead && (play.effectiveSuit === lead.effectiveSuit
+    ? !matchesLeadStructure(play, lead) : !canRuffLead(play, lead))) return -1;
+  return (play.effectiveSuit === 'trump' ? 32 : 0) + getMainComparisonValue(play, lead);
 }
 
 function matchesLeadStructure(play: BashifenPlayAnalysis, lead: BashifenPlayAnalysis): boolean {

@@ -104,16 +104,16 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, defaultTab = 'guan
               <p className="text-amber-200 font-bold">4人双副牌斗地主（1 地主 vs 3 农民）· 108 张（每人 25 张 + 8 张底牌）</p>
               <ul className="list-disc pl-5 space-y-2 text-xs leading-6">
                 <li>
-                  <strong className="text-amber-100">抽牌定地主：</strong>
-                  无叫分环节，每局开牌前从牌堆中随机指定一张「地主牌」。摸到该牌的玩家自动成为地主，发牌结束后收入 8 张明示底牌（共 33 张手牌）并率先出牌；其余 3 人结为农民同盟。
+                  <strong className="text-amber-100">确定地主方式：</strong>
+                  开局前可在大厅选择「叫地主（1~3 分）」「抽牌定地主」或直接指定身份。地主收入 8 张明示底牌（共 33 张手牌）并率先出牌，其余 3 人结为农民同盟。
                 </li>
                 <li>
                   <strong className="text-amber-100">牌型与多张炸弹：</strong>
                   支持单张、对子（含对小王/对大王）、三张、三带一、三带二、顺子（5 张起）、连对（3 对起）、飞机及带翅膀、四带二、4~8 张炸弹（张数多者大），以及四王<strong className="text-rose-300">天王炸</strong>（全场最大）。
                 </li>
                 <li>
-                  <strong className="text-amber-100">翻倍机制：</strong>
-                  每出一次炸弹或天王炸总倍数 ×2，春天或反春再 ×2。
+                  <strong className="text-amber-100">胜负判定：</strong>
+                  地主先出完即地主胜，任一农民先出完即农民阵营胜；叫分仅决定地主归属，炸弹与春天不额外翻倍。
                 </li>
               </ul>
             </>
@@ -180,7 +180,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, defaultTab = 'guan
                   <Sparkles className="w-4 h-4" />
                   对手推演设置
                 </div>
-                <p>• 三位对手/搭档可分别独立设置推演深度 <strong>N = 1 ~ 120 步</strong>（1 步 = 1 次单人行动，4 人局中 4 步 = 1 完整圈）与 <strong>3 档视野（仅记牌 / 队友视野 / 全知视角）</strong>。</p>
+                <p>• 每位对手和搭档都可独立设置 <strong>推演上限 N = 1～120 步</strong> 和 <strong>视野（仅记牌、队友可见、全知）</strong>。一步是一次单人行动。「AI 推演」会显示本次在时间预算内实际算到的深度。</p>
               </div>
             </div>
           )}

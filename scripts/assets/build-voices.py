@@ -11,7 +11,7 @@ any original vocal timbre or cadence.
 
 Usage:
     npm run art:voices
-    # or: python3 scripts/build-voices.py
+    # or: python3 scripts/assets/build-voices.py
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = ROOT / "public" / "assets" / "voices"
 
 FTL_BASE = "https://raw.githubusercontent.com/palemoky/fight-the-landlord/main/internal/sound/gaming/voices/"

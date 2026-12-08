@@ -30,7 +30,6 @@ export interface DdzRoundResult {
   winnerSeat: number;
   landlordWon: boolean;
   isSpring: boolean;
-  multiplier: number;
   baseBid: number;
   summary: string;
 }
@@ -59,7 +58,6 @@ export interface DouDizhuState {
   highestBidderSeat?: number | null;
   highestBid: number;
   landlordSeat: number | null;
-  multiplier: number;
 
   /** Playing state */
   currentTurnSeat: number;

@@ -3,16 +3,24 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "imports": {
+    "#tractor-weights": {
+      "browser": "./src/engine/games/bashifen/ai/networkWeights.browser.ts",
+      "default": "./src/engine/games/bashifen/ai/networkWeights.ts"
+    }
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
-    "bench:ai": "node -e \"import('esbuild').then(e=>e.build({entryPoints:['scripts/benchmark-ai.ts'],bundle:true,platform:'node',format:'esm',outfile:'/tmp/fools-bench-runner.mjs'}))\" && node /tmp/fools-bench-runner.mjs",
-    "art:cutout": "uv run --python 3.12 --with 'rembg[cpu]' --with pillow --with numpy --with scipy python3 scripts/build-element-pngs.py",
-    "art:voices": "python3 scripts/build-voices.py",
     "deploy": "bash deploy/deploy.sh",
-    "test:watch": "vitest"
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "bench:ai": "node scripts/ai/run.mjs benchmark",
+    "verify:replay": "node scripts/ai/run.mjs replay",
+    "verify:browser": "node scripts/ai/verify/browser.mjs",
+    "art:cutout": "uv run --python 3.12 --with 'rembg[cpu]' --with pillow --with numpy --with scipy python3 scripts/assets/build-element-pngs.py",
+    "art:voices": "python3 scripts/assets/build-voices.py"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
@@ -25,6 +33,7 @@
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.5.0",
+    "esbuild": "^0.25.12",
     "playwright-core": "^1.65.2",
     "tailwindcss": "^4.1.7",
     "typescript": "~5.8.3",

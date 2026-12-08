@@ -44,6 +44,8 @@ export interface BashifenRoundResult {
   levelGain: number;
   nextTeamLevels: [Rank, Rank];
   nextBankerSeat: number;
+  /** Set when the banker team holds bank while playing A -> full match victory! */
+  matchWinnerTeam?: 0 | 1;
   summary: string;
 }
 

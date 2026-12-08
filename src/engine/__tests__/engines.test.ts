@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { makeGuandanDeal } from '../../../scripts/ai/lib/deals';
 import { createDeck, cryptoShuffle } from '../core/random';
 import { Card, GameConfig, Rank, Suit } from '../core/types';
 import { getVisibleSeats } from '../core/memory';
@@ -352,12 +353,9 @@ describe('Bashifen (80-Points / Tractor) Rules Engine', () => {
 });
 
 describe('Parallel AI Solver & Dynamic Win-Rate Voice Pack', () => {
-  it('completes deep N=16 and N=48 search well within 10s budget and supports shard splitting', () => {
-    let state = GuandanPlugin.createInitialState(DEFAULT_CONFIG);
-    while (state.phase === 'drawing') {
-      state = drawOneGuandanCard(state);
-      if (state.pendingHumanDraw) state = placeHumanGuandanDraw(state, 0);
-    }
+  it('completes N=16 and N=120 decisions within their caps and supports shard splitting', () => {
+    const profile = { depthN:16, vision:'all' as const };
+    const state = makeGuandanDeal(554797,0,0,profile,profile);
 
     const t0 = performance.now();
     const res16 = solveBestMove(GuandanPlugin, state, state.currentTurnSeat, {
@@ -392,7 +390,7 @@ describe('Parallel AI Solver & Dynamic Win-Rate Voice Pack', () => {
       timeBudgetMs: 1200,
     });
     expect(shard.scoresByIndex.length).toBe(3);
-  });
+  }, 8500); // Three sequential decisions have a combined 6.2 s budget.
 
   it('triggers high_win, low_win, and Cappuccino reversal voice events from N-step win probability', () => {
     expect(evalScoreToWinProb(0)).toBe(50);
