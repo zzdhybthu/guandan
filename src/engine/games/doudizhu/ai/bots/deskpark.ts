@@ -8,6 +8,7 @@
  */
 
 import type { BotChoice, GameBot } from '../../../../ai/botTypes';
+import { runtimeRandom } from '../../../../core/random';
 import type { GameMove } from '../../../../core/registry';
 import type { DouDizhuState } from '../../types';
 import {
@@ -26,7 +27,7 @@ export function createDeskParkBot(): GameBot<DouDizhuState> {
       state: DouDizhuState,
       seat: number,
       legalMoves: GameMove[],
-      rng: () => number = Math.random,
+      rng: () => number = runtimeRandom,
     ): BotChoice {
       if (state.phase === 'bidding') {
         return { move: chooseStandardDdzBid(state, seat, legalMoves, [11, 15, 19]) };

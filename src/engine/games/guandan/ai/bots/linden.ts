@@ -9,6 +9,7 @@
  */
 
 import type { BotChoice, GameBot } from '../../../../ai/botTypes';
+import { runtimeRandom } from '../../../../core/random';
 import {
   getCachedModelBuffer,
   getCachedModelJson,
@@ -771,7 +772,7 @@ export function createLindenBot(variant: LindenVariant): GameBot<GuandanState> {
       state: GuandanState,
       seat: number,
       legalMoves: GameMove[],
-      rng: () => number = Math.random,
+      rng: () => number = runtimeRandom,
     ): BotChoice {
       if (state.phase === 'tribute') {
         return { move: chooseLindenTributeMove(state, seat, legalMoves) };

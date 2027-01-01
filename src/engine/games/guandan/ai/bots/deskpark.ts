@@ -8,6 +8,7 @@
  */
 
 import type { BotChoice, GameBot } from '../../../../ai/botTypes';
+import { runtimeRandom } from '../../../../core/random';
 import type { GameMove } from '../../../../core/registry';
 import type { Card, Rank } from '../../../../core/types';
 import type { GuandanState } from '../../types';
@@ -66,7 +67,7 @@ export function createDeskParkGuandanBot(): GameBot<GuandanState> {
       state: GuandanState,
       seat: number,
       legalMoves: GameMove[],
-      rng: () => number = Math.random,
+      rng: () => number = runtimeRandom,
     ): BotChoice {
       if (state.phase === 'tribute') {
         if (state.tributeTasks[0]?.stage === 'return') {

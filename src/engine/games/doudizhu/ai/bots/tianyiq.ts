@@ -12,6 +12,7 @@
  */
 
 import type { BotChoice, GameBot } from '../../../../ai/botTypes';
+import { runtimeRandom } from '../../../../core/random';
 import type { GameMove } from '../../../../core/registry';
 import type { DdzCombo, DouDizhuState } from '../../types';
 import { getDdzStrength } from '../../rules';
@@ -346,7 +347,7 @@ export function createTianyiQBot(variant: TianyiQVariant): GameBot<DouDizhuState
       state: DouDizhuState,
       seat: number,
       legalMoves: GameMove[],
-      rng: () => number = Math.random,
+      rng: () => number = runtimeRandom,
     ): BotChoice {
       if (state.phase === 'bidding') {
         return { move: chooseStandardDdzBid(state, seat, legalMoves, [10, 14, 18]) };

@@ -192,24 +192,35 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <button
             type="button"
             onClick={onToggleBgm}
-            title={bgmOn ? '关闭背景音乐' : '开启牌庄背景音乐'}
+            title={bgmOn ? '关闭背景音乐' : '开启背景音乐'}
             className={`flex items-center gap-1 rounded-xl salon-glass text-xs font-semibold transition cursor-pointer ${
               vp.width < 460 ? 'p-1.5' : 'px-2 md:px-2.5 py-1.5'
             } ${
               bgmOn ? 'border-sky-300/60 text-sky-200' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Music className="w-3.5 h-3.5" />
+            <Music className="w-3.5 h-3.5 shrink-0" />
             {vp.width >= 768 && <span>背景乐</span>}
           </button>
 
           <button
             type="button"
             onClick={onToggleMute}
-            title={muted ? '开启音效' : '静音'}
-            className={`${vp.width < 460 ? 'p-1.5' : 'p-2'} rounded-xl salon-glass hover:border-amber-300/60 text-amber-200 transition cursor-pointer`}
+            title={muted ? '开启音效与语音（与背景音乐独立）' : '关闭音效与语音（不影响背景音乐）'}
+            className={`flex items-center gap-1 rounded-xl salon-glass text-xs font-semibold transition cursor-pointer ${
+              vp.width < 460 ? 'p-1.5' : 'px-2 py-1.5'
+            } ${
+              muted
+                ? 'text-slate-400 hover:text-slate-200'
+                : 'border-amber-300/50 text-amber-200 hover:border-amber-300/75'
+            }`}
           >
-            {muted ? <VolumeX className={vp.width < 460 ? 'w-3.5 h-3.5 text-slate-400' : 'w-4 h-4 text-slate-400'} /> : <Volume2 className={vp.width < 460 ? 'w-3.5 h-3.5' : 'w-4 h-4'} />}
+            {muted ? (
+              <VolumeX className={vp.width < 460 ? 'w-3.5 h-3.5 text-slate-400' : 'w-4 h-4 text-slate-400'} />
+            ) : (
+              <Volume2 className={vp.width < 460 ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+            )}
+            {vp.width >= 768 && <span>音效</span>}
           </button>
         </div>
       </header>

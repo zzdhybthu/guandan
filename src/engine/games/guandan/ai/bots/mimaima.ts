@@ -9,6 +9,7 @@
  */
 
 import type { BotChoice, GameBot } from '../../../../ai/botTypes';
+import { runtimeRandom } from '../../../../core/random';
 import type { GameMove } from '../../../../core/registry';
 import type { Card, Rank } from '../../../../core/types';
 import { createDeck } from '../../../../core/random';
@@ -275,7 +276,7 @@ export function createMimaimaBot(): GameBot<GuandanState> {
       state: GuandanState,
       seat: number,
       legalMoves: GameMove[],
-      rng: () => number = Math.random,
+      rng: () => number = runtimeRandom,
     ): BotChoice {
       if (state.phase === 'tribute') {
         const task = state.tributeTasks[0];

@@ -1,5 +1,6 @@
 import { soundEngine } from './soundEngine';
 import { assetUrl } from '../ui/assetUrl';
+import { runtimeRandom } from '../engine/core/random';
 import { Rank } from '../engine/core/types';
 
 export type VoiceEventKind =
@@ -123,7 +124,7 @@ export function detectWinRateVoiceEvent(
   }
 
   if (currProb >= 78) {
-    const pick = HIGH_WIN_LINES[Math.floor(Math.random() * HIGH_WIN_LINES.length)];
+    const pick = HIGH_WIN_LINES[Math.floor(runtimeRandom() * HIGH_WIN_LINES.length)];
     return {
       kind: 'high_win',
       text: pick.text,
@@ -134,7 +135,7 @@ export function detectWinRateVoiceEvent(
   }
 
   if (currProb <= 24) {
-    const pick = LOW_WIN_LINES[Math.floor(Math.random() * LOW_WIN_LINES.length)];
+    const pick = LOW_WIN_LINES[Math.floor(runtimeRandom() * LOW_WIN_LINES.length)];
     return {
       kind: 'low_win',
       text: pick.text,
@@ -148,7 +149,7 @@ export function detectWinRateVoiceEvent(
 }
 
 function pickRandom<T>(arr: readonly T[]): T {
-  return arr[Math.floor(Math.random() * arr.length)];
+  return arr[Math.floor(runtimeRandom() * arr.length)];
 }
 
 /**
@@ -274,7 +275,7 @@ class VoicePackPlayer {
     _charId?: string,
     clipKey?: string,
   ): void {
-    if (!this.enabled || soundEngine.isMuted()) return;
+    if (!this.enabled || soundEngine.isSfxMuted()) return;
 
     const now = Date.now();
     const isEmote = EMOTE_VOICE_KINDS.has(kind);

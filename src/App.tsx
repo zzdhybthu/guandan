@@ -31,7 +31,7 @@ function AppStage() {
   const [career, setCareer] = useState<CareerStats>(() => loadCareerStats());
   const [rulesOpen, setRulesOpen] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
-  const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
+  const [muted, setMuted] = useState<boolean>(() => soundEngine.isSfxMuted());
   const [bgmOn, setBgmOn] = useState<boolean>(() => soundEngine.isBgmEnabled());
 
   const handleToggleMute = () => {
@@ -79,7 +79,7 @@ function AppStage() {
             onConfigChange={setConfig}
             onStartGame={() => {
               soundEngine.playChime();
-              if (bgmOn && !muted) soundEngine.startBgmLoop();
+              if (bgmOn) soundEngine.startBgmLoop();
               setScreen('table');
             }}
             onOpenRules={() => setRulesOpen(true)}

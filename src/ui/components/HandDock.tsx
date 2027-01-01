@@ -5,6 +5,7 @@ import { getAITierMeta, getDefaultHintTier, getGameAITiers } from '../../engine/
 import { PlayingCard, PlayingCardBadges } from './PlayingCard';
 import { AITierSlider } from './AITierSlider';
 import { soundEngine } from '../../audio/soundEngine';
+import { runtimeRandom } from '../../engine/core/random';
 import { getStageRoot, useViewport } from '../useViewport';
 import {
   ArrowUpDown,
@@ -313,7 +314,7 @@ export const HandDock: React.FC<HandDockProps> = ({
     if (orderedSelected.length < 2) return;
     const insertIdx = firstSlotPos === -1 ? nextSlots.length : firstSlotPos;
     nextSlots.splice(insertIdx, 0, {
-      id: `stack-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: `stack-${Date.now()}-${Math.floor(runtimeRandom() * 0x1000000).toString(36)}`,
       cardIds: orderedSelected,
     });
     onSlotsChange(nextSlots);

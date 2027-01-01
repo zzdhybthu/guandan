@@ -11,6 +11,8 @@ import {
   SUIT_SYMBOLS,
 } from '../../engine/core/types';
 import { recordDecision, type TableReplay, type RecordedDecision } from '../../engine/ai/replay';
+import { computeHumanThinkDelayMs } from '../../engine/ai/humanDelay';
+import { runtimeRandom } from '../../engine/core/random';
 import {
   getAITierMeta,
   getDefaultHintTier,
@@ -789,19 +791,19 @@ export const GameTable: React.FC<GameTableProps> = ({
               voicePack.play('last_two');
             } else if (comboVoice) {
               voicePack.play(comboVoice);
-            } else if (wasBeating && (!rankClip || Math.random() < 0.45)) {
+            } else if (wasBeating && (!rankClip || runtimeRandom() < 0.45)) {
               voicePack.play('beat');
             } else if (rankClip) {
               voicePack.play('rank_callout', '', undefined, rankClip);
             }
-            if (!actorMeta.isHuman && Math.random() < 0.55) {
+            if (!actorMeta.isHuman && runtimeRandom() < 0.55) {
               showQuote(move.seat, pickCharacterQuote(actorMeta.characterId, 'play'));
             }
           }
         } else if (move.type === 'pass') {
           soundEngine.playPass();
           voicePack.play('pass');
-          if (!actorMeta.isHuman && Math.random() < 0.45) {
+          if (!actorMeta.isHuman && runtimeRandom() < 0.45) {
             showQuote(move.seat, pickCharacterQuote(actorMeta.characterId, 'pass'));
           }
           // Check Guandan 接风 VFX!
@@ -917,21 +919,29 @@ export const GameTable: React.FC<GameTableProps> = ({
 
     setThinkingSeat(seat);
     const startTs = performance.now();
+    let cancelled = false;
+    let delayTimer: number | null = null;
 
     aiClient
       .solve(state.gameId, state, seat, { aiTierId })
       .then((res) => {
-        if (gen !== sessionGenRef.current) return;
+        if (cancelled || gen !== sessionGenRef.current) return;
         const elapsed = performance.now() - startTs;
-        const minVisualDelay = Math.max(0, 420 - elapsed);
-        window.setTimeout(() => {
-          if (gen !== sessionGenRef.current) return;
+        const humanDelayMs = computeHumanThinkDelayMs({
+          state,
+          seat,
+          move: res.move,
+          legalMoveCount: res.legalMoveCount,
+          computeElapsedMs: elapsed,
+        });
+        delayTimer = window.setTimeout(() => {
+          if (cancelled || gen !== sessionGenRef.current) return;
           setThinkingSeat(null);
           commitMove(res.move, res.stats);
-        }, minVisualDelay);
+        }, humanDelayMs);
       })
       .catch((err) => {
-        if (String(err?.message).includes('AI_CANCELLED')) return;
+        if (cancelled || String(err?.message).includes('AI_CANCELLED')) return;
         if (gen !== sessionGenRef.current) return;
         // Fallback legal move so game can never stall
         const legal = plugin.generateLegalMoves(state, seat);
@@ -940,6 +950,13 @@ export const GameTable: React.FC<GameTableProps> = ({
           commitMove(legal[0]);
         }
       });
+
+    return () => {
+      cancelled = true;
+      if (delayTimer !== null) {
+        window.clearTimeout(delayTimer);
+      }
+    };
   }, [isAiTurn, currentSeat, state.turnCounter, state.phase, state.gameId, plugin, commitMove]);
 
   const canPassNow =
@@ -1900,28 +1917,36 @@ export const GameTable: React.FC<GameTableProps> = ({
             {vp.width >= 1200 && <span>语音包</span>}
           </button>
 
-          {vp.width >= 640 && (
-            <button
-              type="button"
-              onClick={onToggleBgm}
-              title={bgmOn ? '关闭背景乐' : '开启背景乐'}
-              className={`p-1.5 rounded-xl border transition cursor-pointer shrink-0 ${
-                bgmOn
-                  ? 'bg-sky-500/20 border-sky-300/50 text-sky-200'
-                  : 'bg-white/8 hover:bg-white/15 border-white/15 text-slate-400'
-              }`}
-            >
-              <Music className="w-4 h-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onToggleBgm}
+            title={bgmOn ? '关闭背景音乐' : '开启背景音乐'}
+            className={`flex items-center gap-1 rounded-xl border text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+              vp.width < 460 ? 'p-1.5' : 'px-2 py-1.5'
+            } ${
+              bgmOn
+                ? 'bg-sky-500/20 border-sky-300/50 text-sky-200'
+                : 'bg-white/8 hover:bg-white/15 border-white/15 text-slate-400'
+            }`}
+          >
+            <Music className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+            {vp.width >= 1200 && <span>背景乐</span>}
+          </button>
 
           <button
             type="button"
-            title={muted ? '开启音效' : '静音'}
+            title={muted ? '开启音效（与背景音乐独立）' : '关闭音效（不影响背景音乐）'}
             onClick={onToggleMute}
-            className="p-1.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-amber-200 cursor-pointer shrink-0"
+            className={`flex items-center gap-1 rounded-xl border text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+              vp.width < 460 ? 'p-1.5' : 'px-2 py-1.5'
+            } ${
+              muted
+                ? 'bg-white/8 hover:bg-white/15 border-white/15 text-slate-400'
+                : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-300/45 text-amber-200'
+            }`}
           >
             {muted ? <VolumeX className="w-3.5 h-3.5 md:w-4 md:h-4 text-slate-400" /> : <Volume2 className="w-3.5 h-3.5 md:w-4 md:h-4" />}
+            {vp.width >= 1200 && <span>音效</span>}
           </button>
         </div>
       </header>

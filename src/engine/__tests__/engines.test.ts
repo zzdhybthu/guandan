@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { createDeck, cryptoShuffle } from '../core/random';
+import { createDeck, cryptoShuffle, runtimeRandom, runtimeRandomSeed } from '../core/random';
 import { Card, GameConfig, Rank, Suit } from '../core/types';
 import { getDefaultHintTier, getDefaultSeatTiers, solveWithGameTier } from '../ai/roster';
+import { computeHumanThinkDelayMs } from '../ai/humanDelay';
+import { soundEngine, YOSUGA_BGM_TRACKS } from '../../audio/soundEngine';
 import {
   advanceGuandanLevel,
   analyzeGuandanCombo,
@@ -296,5 +298,126 @@ describe('Dynamic Win-Rate Voice Pack', () => {
     const cap = detectWinRateVoiceEvent(32, 72);
     expect(cap?.kind).toBe('cappuccino');
     expect(cap?.text).toContain('卡布奇诺');
+  });
+});
+
+describe('Independent SFX/BGM Controls, Human-Like AI Delay & Time-Seeded Randomness', () => {
+  it('provides all 7 Yosuga no Sora instrumental BGM tracks and decouples SFX from BGM', () => {
+    const titles = YOSUGA_BGM_TRACKS.map((t) => t.title);
+    expect(titles).toEqual([
+      'Old Memory',
+      '记忆',
+      '寂静的夜',
+      '祈愿',
+      '笑颜的行方',
+      '飞向遥远的天空',
+      '愿景',
+    ]);
+
+    const prevMuted = soundEngine.isSfxMuted();
+    const prevBgm = soundEngine.isBgmEnabled();
+
+    soundEngine.setBgmEnabled(true);
+    soundEngine.setMuted(true);
+    expect(soundEngine.isSfxMuted()).toBe(true);
+    expect(soundEngine.isBgmEnabled()).toBe(true);
+
+    soundEngine.setMuted(false);
+    soundEngine.setBgmEnabled(false);
+    expect(soundEngine.isSfxMuted()).toBe(false);
+    expect(soundEngine.isBgmEnabled()).toBe(false);
+
+    soundEngine.setMuted(prevMuted);
+    soundEngine.setBgmEnabled(prevBgm);
+  });
+
+  it('computes situational human-like AI think delays with natural variance and elapsed subtraction', () => {
+    const gd = GuandanPlugin.createInitialState(makeConfig('guandan'));
+    gd.phase = 'playing';
+    gd.hands = [
+      createDeck(1).slice(0, 14),
+      createDeck(1).slice(14, 28),
+      createDeck(1).slice(28, 42),
+      createDeck(1).slice(42, 54),
+    ];
+
+    // Fixed midpoint RNG to verify situational ordering cleanly
+    const midRng = () => 0.5;
+    const forcedPassMs = computeHumanThinkDelayMs({
+      state: gd,
+      seat: 1,
+      move: { type: 'pass', seat: 1, label: '不出' },
+      legalMoveCount: 1,
+      computeElapsedMs: 10,
+      rng: midRng,
+    });
+    const complexLeadMs = computeHumanThinkDelayMs({
+      state: gd,
+      seat: 1,
+      move: { type: 'play', seat: 1, cards: [gd.hands[1][0]], label: '单张' },
+      legalMoveCount: 24,
+      computeElapsedMs: 10,
+      rng: midRng,
+    });
+    const bombMs = computeHumanThinkDelayMs({
+      state: gd,
+      seat: 1,
+      move: {
+        type: 'play',
+        seat: 1,
+        cards: gd.hands[1].slice(0, 4),
+        label: '炸弹',
+        meta: { combo: { type: 'bomb' } },
+      },
+      legalMoveCount: 12,
+      computeElapsedMs: 10,
+      rng: midRng,
+    });
+    const buryMs = computeHumanThinkDelayMs({
+      state: BashifenPlugin.createInitialState(makeConfig('bashifen')),
+      seat: 1,
+      move: { type: 'bury', seat: 1, cards: createDeck(1).slice(0, 8), label: '扣底' },
+      legalMoveCount: 1,
+      computeElapsedMs: 10,
+      rng: midRng,
+    });
+
+    expect(forcedPassMs).toBeLessThan(complexLeadMs);
+    expect(complexLeadMs).toBeLessThan(bombMs);
+    expect(bombMs).toBeLessThan(buryMs);
+
+    // Subtracting heavy compute time reduces remaining sleep while keeping >= 120ms visual floor
+    const afterSlowCompute = computeHumanThinkDelayMs({
+      state: gd,
+      seat: 1,
+      move: { type: 'pass', seat: 1, label: '不出' },
+      legalMoveCount: 1,
+      computeElapsedMs: 5000,
+      rng: midRng,
+    });
+    expect(afterSlowCompute).toBe(120);
+
+    // Live runtime calls exhibit natural stochastic variance
+    const samples = new Set(
+      Array.from({ length: 16 }, () =>
+        computeHumanThinkDelayMs({
+          state: gd,
+          seat: 1,
+          move: { type: 'play', seat: 1, cards: [gd.hands[1][0]], label: '单张' },
+          legalMoveCount: 10,
+          computeElapsedMs: 5,
+        }),
+      ),
+    );
+    expect(samples.size).toBeGreaterThan(5);
+  });
+
+  it('produces fresh non-repeating runtime randomness seeded from live time + CSPRNG', () => {
+    const seeds = new Set(Array.from({ length: 32 }, () => runtimeRandomSeed()));
+    expect(seeds.size).toBe(32);
+
+    const vals = Array.from({ length: 64 }, () => runtimeRandom());
+    expect(vals.every((v) => v >= 0 && v < 1)).toBe(true);
+    expect(new Set(vals).size).toBeGreaterThan(55);
   });
 });

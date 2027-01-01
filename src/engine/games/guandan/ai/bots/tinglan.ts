@@ -9,6 +9,7 @@
  */
 
 import type { BotChoice, GameBot } from '../../../../ai/botTypes';
+import { runtimeRandom } from '../../../../core/random';
 import { getCachedModelJson, loadModelJson } from '../../../../ai/modelLoader';
 import type { GameMove } from '../../../../core/registry';
 import type { Card as OurCard } from '../../../../core/types';
@@ -218,7 +219,7 @@ export function createTinglanBot(variant: TinglanVariant): GameBot<GuandanState>
       state: GuandanState,
       seat: number,
       legalMoves: GameMove[],
-      rng: () => number = Math.random,
+      rng: () => number = runtimeRandom,
     ): BotChoice {
       if (legalMoves.length <= 1) return { move: legalMoves[0], score: 0 };
 

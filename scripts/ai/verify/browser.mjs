@@ -65,6 +65,7 @@ async function play(browser, url, dir, name, verifyReplay) {
   try {
     const errors = [];
     const modelDownloads = [];
+    const bgmDownloads = [];
     page.on('pageerror', (error) => errors.push(error.message));
     page.on('console', (msg) => {
       if (msg.type() === 'error') errors.push(msg.text());
@@ -72,6 +73,7 @@ async function play(browser, url, dir, name, verifyReplay) {
     page.on('response', (response) => {
       const p = new URL(response.url()).pathname;
       if (p.includes('/models/')) modelDownloads.push({ path: p, status: response.status() });
+      if (p.includes('/assets/bgm/')) bgmDownloads.push({ path: p, status: response.status() });
     });
 
     await page.goto(url);
@@ -79,6 +81,22 @@ async function play(browser, url, dir, name, verifyReplay) {
     if (modelDownloads.length > 0) {
       throw Error(`${name}: 模型在大厅提前加载: ${JSON.stringify(modelDownloads)}`);
     }
+
+    // Verify independent BGM and SFX toggles in the lobby
+    const sfxBtn = page.locator('button[title*="音效"]').first();
+    const bgmBtn = page.locator('button[title*="背景音乐"]').first();
+    await sfxBtn.click(); // mute SFX -> BGM must stay ON
+    const bgmTitleAfterMute = await bgmBtn.getAttribute('title');
+    if (!bgmTitleAfterMute?.includes('关闭背景音乐')) {
+      throw Error(`${name}: muting SFX unexpectedly disabled BGM (title=${bgmTitleAfterMute})`);
+    }
+    await sfxBtn.click(); // restore SFX
+    await bgmBtn.click(); // turn BGM off -> SFX must stay ON
+    const sfxTitleAfterBgmOff = await sfxBtn.getAttribute('title');
+    if (!sfxTitleAfterBgmOff?.includes('关闭音效')) {
+      throw Error(`${name}: disabling BGM unexpectedly muted SFX (title=${sfxTitleAfterBgmOff})`);
+    }
+    await bgmBtn.click(); // turn BGM back on (starts Yosuga no Sora random BGM!)
 
     // Select game mode
     await page.getByRole('button', { name: new RegExp(name) }).first().click();
@@ -173,6 +191,9 @@ async function play(browser, url, dir, name, verifyReplay) {
     }
     const badDownload = modelDownloads.find((d) => ![200, 304].includes(d.status));
     if (badDownload) throw Error(`${name}: bad model HTTP status ${JSON.stringify(badDownload)}`);
+    const badBgm = bgmDownloads.find((d) => ![200, 206, 304].includes(d.status));
+    if (badBgm) throw Error(`${name}: bad BGM HTTP status ${JSON.stringify(badBgm)}`);
+    if (bgmDownloads.length === 0) throw Error(`${name}: expected Yosuga no Sora BGM track to load`);
     if (errors.length) throw Error(`${name}: runtime errors:\n${errors.join('\n')}`);
 
     console.log(
@@ -183,6 +204,7 @@ async function play(browser, url, dir, name, verifyReplay) {
         followedHints: verified.followedHints,
         tiers: Object.fromEntries(aiSeatTiers),
         modelDownloads: modelDownloads.length,
+        bgmTrack: bgmDownloads[0]?.path,
       }),
     );
   } finally {

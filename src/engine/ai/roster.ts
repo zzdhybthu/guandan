@@ -1,5 +1,6 @@
 import type { AnyGameState } from '..';
 import { getGamePlugin } from '..';
+import { createRuntimeRng } from '../core/random';
 import type { GameMove } from '../core/registry';
 import type { AISearchStats, GameId } from '../core/types';
 import type { GameBot } from './botTypes';
@@ -20,6 +21,7 @@ export {
 export interface TierSolveResult {
   move: GameMove;
   stats: AISearchStats;
+  legalMoveCount: number;
 }
 
 export function getGameBot(gameId: GameId, tierId: string): GameBot<AnyGameState> {
@@ -45,7 +47,7 @@ export async function solveWithGameTier(
   tierId: string,
   state: AnyGameState,
   seat: number,
-  rng: () => number = Math.random,
+  rng?: () => number,
 ): Promise<TierSolveResult> {
   const plugin = getGamePlugin(gameId);
   const meta = getAITierMeta(gameId, tierId);
@@ -60,12 +62,14 @@ export async function solveWithGameTier(
     throw new Error(`No legal moves for seat ${seat} in ${gameId}`);
   }
 
+  const activeRng = rng ?? createRuntimeRng();
   const t0 = performance.now();
-  const choice = bot.chooseMove(state, seat, legalMoves, rng);
+  const choice = bot.chooseMove(state, seat, legalMoves, activeRng);
   const elapsedMs = Math.max(0, Math.round(performance.now() - t0));
 
   return {
     move: choice.move,
+    legalMoveCount: legalMoves.length,
     stats: {
       seat,
       aiTierId: meta.id,

@@ -1,5 +1,6 @@
 import type { AnyGameState } from '../engine';
 import { preloadGameTier, solveWithGameTier, type TierSolveResult } from '../engine/ai/roster';
+import { createRuntimeRng } from '../engine/core/random';
 import type { GameId } from '../engine/core/types';
 
 export type AIWorkerRequest =
@@ -33,7 +34,13 @@ self.onmessage = async (event: MessageEvent<AIWorkerRequest>) => {
       return;
     }
 
-    const result = await solveWithGameTier(req.gameId, req.aiTierId, req.state, req.seat);
+    const result = await solveWithGameTier(
+      req.gameId,
+      req.aiTierId,
+      req.state,
+      req.seat,
+      createRuntimeRng(),
+    );
     const resp: AIWorkerResponse = { requestId: req.requestId, result };
     self.postMessage(resp);
   } catch (error) {

@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { runtimeRandom } from '../../engine/core/random';
 
 interface SakuraPetalsProps {
   count?: number;
@@ -13,13 +14,13 @@ export const SakuraPetals: React.FC<SakuraPetalsProps> = ({ count = 14 }) => {
     const colors = ['#7dd3fc', '#fde68a', '#c4b5fd', '#6ee7b7', '#f9a8d4'];
     return Array.from({ length: count }, (_, i) => ({
       id: i,
-      left: `${(i * 7.7 + 4) % 96}%`,
-      size: 10 + (i % 4) * 3,
-      duration: `${13 + (i % 6) * 2.6}s`,
-      delay: `${-(i * 2.1)}s`,
-      opacity: 0.28 + (i % 3) * 0.12,
-      color: colors[i % colors.length],
-      isHex: i % 2 === 0,
+      left: `${(2 + runtimeRandom() * 94).toFixed(2)}%`,
+      size: 9 + Math.floor(runtimeRandom() * 11),
+      duration: `${(12 + runtimeRandom() * 14).toFixed(2)}s`,
+      delay: `${-(runtimeRandom() * 22).toFixed(2)}s`,
+      opacity: Number((0.24 + runtimeRandom() * 0.3).toFixed(2)),
+      color: colors[Math.floor(runtimeRandom() * colors.length)],
+      isHex: runtimeRandom() >= 0.5,
     }));
   }, [count]);
 

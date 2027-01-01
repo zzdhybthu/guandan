@@ -11,6 +11,7 @@
  */
 
 import type { BotChoice, GameBot } from '../../../../ai/botTypes';
+import { runtimeRandom } from '../../../../core/random';
 import type { GameMove } from '../../../../core/registry';
 import type { Card, Rank } from '../../../../core/types';
 import { getGuandanRankStrength, isGuandanWildcard } from '../../rules';
@@ -263,7 +264,7 @@ export function createItsVicOcBot(): GameBot<GuandanState> {
       state: GuandanState,
       seat: number,
       legalMoves: GameMove[],
-      rng: () => number = Math.random,
+      rng: () => number = runtimeRandom,
     ): BotChoice {
       if (legalMoves.length <= 1) return { move: legalMoves[0], score: 0 };
       if (state.phase === 'tribute') {

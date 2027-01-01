@@ -12,6 +12,7 @@
  */
 
 import type { BotChoice, GameBot } from '../../../../ai/botTypes';
+import { runtimeRandom } from '../../../../core/random';
 import type { GameMove } from '../../../../core/registry';
 import type { DdzCombo, DouDizhuState } from '../../types';
 import { getDdzStrength } from '../../rules';
@@ -499,7 +500,7 @@ export function createChartaBot(variant: ChartaVariant): GameBot<DouDizhuState> 
       state: DouDizhuState,
       seat: number,
       legalMoves: GameMove[],
-      rng: () => number = Math.random,
+      rng: () => number = runtimeRandom,
     ): BotChoice {
       if (state.phase === 'bidding') {
         return { move: chooseChartaBid(state, seat, legalMoves, profile) };

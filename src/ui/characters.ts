@@ -1,4 +1,5 @@
 import { assetUrl } from './assetUrl';
+import { runtimeRandom } from '../engine/core/random';
 
 export interface CharacterProfile {
   id: 'player' | 'rin' | 'mio' | 'ren';
@@ -94,5 +95,5 @@ export function pickCharacterQuote(
   category: keyof CharacterProfile['quotes'],
 ): string {
   const list = CHARACTERS[charId].quotes[category];
-  return list[Math.floor(Math.random() * list.length)] ?? '';
+  return list[Math.floor(runtimeRandom() * list.length)] ?? '';
 }
