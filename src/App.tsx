@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { GameConfig } from './engine/core/types';
+import { getDefaultHintTier, getDefaultSeatTiers } from './engine/ai/tierMeta';
 import { CareerStats, loadCareerStats } from './engine/core/stats';
 import { soundEngine } from './audio/soundEngine';
 import { ViewportProvider, useViewport } from './ui/useViewport';
@@ -9,15 +10,17 @@ import { GameTable } from './ui/components/GameTable';
 import { RulesModal } from './ui/components/RulesModal';
 import { ElementGalleryModal } from './ui/components/ElementGalleryModal';
 
+const defaultGuandanSeats = getDefaultSeatTiers('guandan');
+
 const INITIAL_CONFIG: GameConfig = {
   gameId: 'guandan',
   startingLevel: 2,
   enableTribute: true,
-  hintConfig: { depthN: 8, vision: 'none' },
+  hintConfig: { aiTierId: getDefaultHintTier('guandan') },
   aiConfigs: [
-    { seatIndex: 1, name: '苍月 凛', characterId: 'rin', depthN: 8, vision: 'none' },
-    { seatIndex: 2, name: '白羽 澪', characterId: 'mio', depthN: 8, vision: 'none' },
-    { seatIndex: 3, name: '黑崎 岚', characterId: 'ren', depthN: 8, vision: 'none' },
+    { seatIndex: 1, name: '苍月 凛', characterId: 'rin', aiTierId: defaultGuandanSeats[0] },
+    { seatIndex: 2, name: '白羽 澪', characterId: 'mio', aiTierId: defaultGuandanSeats[1] },
+    { seatIndex: 3, name: '黑崎 岚', characterId: 'ren', aiTierId: defaultGuandanSeats[2] },
   ],
 };
 

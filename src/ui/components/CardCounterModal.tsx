@@ -10,9 +10,8 @@ import {
   cardLabel,
 } from '../../engine/core/types';
 import { countByRank, getRemainingPool } from '../../engine/core/memory';
-import { VISION_LABELS } from '../characters';
 import { getStageRoot, useViewport } from '../useViewport';
-import { Brain, Calculator, Eye, History, X } from 'lucide-react';
+import { Brain, Calculator, History, X } from 'lucide-react';
 
 interface CardCounterModalProps {
   open: boolean;
@@ -181,60 +180,53 @@ export const CardCounterModal: React.FC<CardCounterModalProps> = ({
           <div className="space-y-2.5">
             {aiLogs.length === 0 ? (
               <div className="py-8 text-center text-xs text-slate-400">
-                等待对手行动后，此处将实时展示各家推演深度与候选出牌评分。
+                等待对手行动后，此处将实时展示各家 AI 档位与候选出牌评分。
               </div>
             ) : (
-              aiLogs.slice(0, 12).map((log, idx) => {
-                const vInfo = VISION_LABELS[log.vision];
-                return (
-                  <div
-                    key={idx}
-                    className="p-2.5 rounded-xl bg-slate-950/70 border border-white/10 space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-amber-100">
-                        {playerNames[log.seat] ?? `座位 ${log.seat}`}
+              aiLogs.slice(0, 12).map((log, idx) => (
+                <div
+                  key={idx}
+                  className="p-2.5 rounded-xl bg-slate-950/70 border border-white/10 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-amber-100">
+                      {playerNames[log.seat] ?? `座位 ${log.seat}`}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 text-[10px] font-black font-mono">
+                        T{log.aiTierRank} · {log.aiWinRate.toFixed(2)}
                       </span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 text-[10px] font-black">
-                          N={log.depthN} 步
-                        </span>
-                        <span className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] ${vInfo.badgeClass}`}>
-                          <Eye className="w-2.5 h-2.5" />
-                          {vInfo.short}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] text-slate-300">
-                      <span>
-                        决策：<strong className="text-emerald-300">{log.chosenLabel}</strong>
-                      </span>
-                      <span className="text-slate-400">
-                        {log.searchMode === 'exact' || log.searchMode === 'parallel-exact' ? '完成指定搜索' : '近似推演'} ·{' '}
-                        {log.achievedDepth}/{log.depthN} 步 · {log.nodesSearched.toLocaleString()} 局面 · {log.elapsedMs}ms
+                      <span className="px-1.5 py-0.5 rounded bg-sky-500/18 text-sky-200 border border-sky-400/35 text-[10px] font-semibold">
+                        {log.aiTierName}
                       </span>
                     </div>
-
-                    {log.topCandidates.length > 1 && (
-                      <div className="flex flex-wrap gap-1 pt-1 border-t border-white/5">
-                        {log.topCandidates.map((cand, cIdx) => (
-                          <span
-                            key={cIdx}
-                            className={`px-1.5 py-0.5 rounded text-[10px] ${
-                              cIdx === 0
-                                ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35'
-                                : 'bg-white/5 text-slate-400'
-                            }`}
-                          >
-                            {cand.label} ({cand.score > 0 ? `+${cand.score}` : cand.score})
-                          </span>
-                        ))}
-                      </div>
-                    )}
                   </div>
-                );
-              })
+
+                  <div className="flex items-center justify-between text-[11px] text-slate-300">
+                    <span>
+                      决策：<strong className="text-emerald-300">{log.chosenLabel}</strong>
+                    </span>
+                    <span className="text-slate-400">{log.elapsedMs}ms</span>
+                  </div>
+
+                  {log.topCandidates.length > 1 && (
+                    <div className="flex flex-wrap gap-1 pt-1 border-t border-white/5">
+                      {log.topCandidates.map((cand, cIdx) => (
+                        <span
+                          key={cIdx}
+                          className={`px-1.5 py-0.5 rounded text-[10px] ${
+                            cIdx === 0
+                              ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35'
+                              : 'bg-white/5 text-slate-400'
+                          }`}
+                        >
+                          {cand.label} ({cand.score > 0 ? `+${cand.score}` : cand.score})
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))
             )}
           </div>
         ) : (

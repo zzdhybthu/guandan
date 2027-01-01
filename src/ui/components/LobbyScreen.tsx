@@ -1,16 +1,20 @@
 import React from 'react';
-import { AISeatConfig, GameConfig, GameId, RANK_LABELS, Rank, VisionMode } from '../../engine/core/types';
+import { AISeatConfig, GameConfig, GameId, RANK_LABELS, Rank } from '../../engine/core/types';
+import {
+  getDefaultHintTier,
+  getGameAITiers,
+  normalizeGameConfigForMode,
+} from '../../engine/ai/tierMeta';
 import { CareerStats } from '../../engine/core/stats';
 import { GAME_LIST } from '../../engine';
-import { CHARACTERS, formatDepthRounds, getDepthTitle, VISION_LABELS } from '../characters';
+import { CHARACTERS } from '../characters';
 import { assetUrl } from '../assetUrl';
 import { SalonEmblem } from './SalonEmblem';
 import { HintConfigControl } from './HintConfigControl';
+import { AITierSlider } from './AITierSlider';
 import { useViewport } from '../useViewport';
 import {
   BookOpen,
-  Brain,
-  Eye,
   Music,
   Play,
   RotateCw,
@@ -34,8 +38,6 @@ interface LobbyScreenProps {
 }
 
 const START_LEVELS: Rank[] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
-const VISION_MODES: VisionMode[] = ['none', 'teammate', 'all'];
-const QUICK_DEPTHS = [4, 8, 16, 32, 60, 120];
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   config,
@@ -50,6 +52,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onToggleBgm,
 }) => {
   const vp = useViewport();
+  const tiers = getGameAITiers(config.gameId);
+
   const totalPlayed =
     career.byMode.guandan.played + career.byMode.doudizhu.played + career.byMode.bashifen.played;
   const totalWon =
@@ -63,12 +67,21 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     onConfigChange({ ...config, aiConfigs: nextAis });
   };
 
-  const applyPreset = (depthN: number, vision: VisionMode) => {
+  const applyPresetRank = (rank1Based: number) => {
+    const target = tiers[Math.max(0, Math.min(tiers.length - 1, rank1Based - 1))];
+    if (!target) return;
     onConfigChange({
       ...config,
-      aiConfigs: config.aiConfigs.map((ai) => ({ ...ai, depthN, vision })),
+      aiConfigs: config.aiConfigs.map((ai) => ({ ...ai, aiTierId: target.id })),
     });
   };
+
+  const presetCasual = Math.max(1, Math.round(tiers.length * 0.15));
+  const presetMid = Math.max(1, Math.round(tiers.length * 0.5));
+  const presetMaster = Math.max(1, Math.round(tiers.length * 0.82));
+  const presetTop = tiers.length;
+
+  const hintConfig = config.hintConfig ?? { aiTierId: getDefaultHintTier(config.gameId) };
 
   return (
     <div className="relative w-full h-full overflow-y-auto flex flex-col justify-between">
@@ -119,7 +132,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         </div>
 
         <div className={`flex items-center shrink-0 ${vp.width < 460 ? 'gap-1' : 'gap-1.5 md:gap-2.5'}`}>
-          {/* Player Profile & Career Record */}
           <div className="hidden xl:flex items-center gap-2.5 px-3 py-1 rounded-2xl salon-glass border-amber-300/35">
             <img
               src={CHARACTERS.player.avatar}
@@ -224,7 +236,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <button
                   key={plugin.id}
                   type="button"
-                  onClick={() => onConfigChange({ ...config, gameId: plugin.id as GameId })}
+                  onClick={() => onConfigChange(normalizeGameConfigForMode(config, plugin.id as GameId))}
                   className={`relative text-left p-4 rounded-2xl transition-all duration-200 cursor-pointer overflow-hidden ${
                     active
                       ? 'salon-glass border-amber-300/85 ring-2 ring-amber-300/45 shadow-[0_0_32px_rgba(244,198,108,0.28)] -translate-y-0.5'
@@ -246,37 +258,47 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </div>
         </section>
 
-        {/* Step 2: Independent 3-AI Customizer (N × 3 Matrix, N = 1..120) */}
+        {/* Step 2: Independent 3-Seat Open-Source AI Customizer (Non-Uniform 0-1 Win-Rate Slider) */}
         <section>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
             <h2 className="font-serif-jp font-bold text-sm text-amber-200 tracking-[0.12em] flex items-center gap-2">
               <span className="w-1.5 h-4 rounded-full bg-gradient-to-b from-sky-300 to-indigo-400" />
               对手与搭档
+              <span className="hidden md:inline text-[11px] font-normal text-slate-400 tracking-normal">
+                · {tiers.length} 档公平零偷看开源 AI（滑条按实测胜率等比例缩放到 0–1）
+              </span>
             </h2>
 
-            {/* Quick Presets */}
+            {/* Quick Table-Wide Presets */}
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="hidden sm:inline text-slate-400 mr-1">快捷预设：</span>
+              <span className="hidden sm:inline text-slate-400 mr-1">全桌预设：</span>
               <button
                 type="button"
-                onClick={() => applyPreset(4, 'none')}
+                onClick={() => applyPresetRank(presetCasual)}
                 className="px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 cursor-pointer transition"
               >
-                轻松 (4步·仅记牌)
+                休闲 (T{presetCasual})
               </button>
               <button
                 type="button"
-                onClick={() => applyPreset(16, 'teammate')}
+                onClick={() => applyPresetRank(presetMid)}
+                className="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 cursor-pointer transition"
+              >
+                进阶 (T{presetMid})
+              </button>
+              <button
+                type="button"
+                onClick={() => applyPresetRank(presetMaster)}
                 className="px-2.5 py-1 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/35 text-teal-200 cursor-pointer transition"
               >
-                进阶 (16步·看队友)
+                大师 (T{presetMaster})
               </button>
               <button
                 type="button"
-                onClick={() => applyPreset(60, 'all')}
+                onClick={() => applyPresetRank(presetTop)}
                 className="px-2.5 py-1 rounded-lg bg-amber-500/18 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 cursor-pointer transition"
               >
-                宗师 (60步·全知)
+                巅峰 (T{presetTop})
               </button>
             </div>
           </div>
@@ -290,8 +312,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   : ai.seatIndex === 1
                     ? '东家'
                     : '西家';
-
-              const vInfo = VISION_LABELS[ai.vision];
 
               return (
                 <div
@@ -336,90 +356,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     </div>
                   </div>
 
-                  {/* Depth N Slider (1..120 steps) + Quick Chips */}
-                  <div className="space-y-1.5 pt-1 border-t border-white/10">
-                    <div className="flex items-center justify-between gap-1 text-xs">
-                      <span className="flex items-center gap-1 text-slate-200 font-semibold whitespace-nowrap">
-                        <Brain className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                        {vp.width >= 780 && vp.width < 1024 ? '步数 N' : '推演步数 N'}
-                      </span>
-                      <span className="font-black text-amber-300 flex items-center gap-1 whitespace-nowrap">
-                        <span>N={ai.depthN}步</span>
-                        {!(vp.width >= 780 && vp.width < 1024) && (
-                          <span className="text-[10px] font-semibold text-sky-200/85">
-                            ({formatDepthRounds(ai.depthN, 4)})
-                          </span>
-                        )}
-                        <span className="px-1.5 py-0.5 rounded bg-amber-400/15 text-[10px] text-amber-200 font-bold whitespace-nowrap">
-                          {getDepthTitle(ai.depthN)}
-                        </span>
-                      </span>
-                    </div>
-
-                    <input
-                      type="range"
-                      min={1}
-                      max={120}
-                      step={1}
-                      value={ai.depthN}
-                      onChange={(e) => updateAI(ai.seatIndex, { depthN: Number(e.target.value) })}
-                      className="w-full accent-amber-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
+                  {/* Discrete Non-Uniform 0-1 Win-Rate AI Tier Slider */}
+                  <div className="pt-2 border-t border-white/10">
+                    <AITierSlider
+                      tiers={tiers}
+                      value={ai.aiTierId}
+                      onChange={(aiTierId) => updateAI(ai.seatIndex, { aiTierId })}
+                      accent={ai.seatIndex === 2 ? 'teal' : 'amber'}
+                      label="AI 档位"
                     />
-                    <div className="grid grid-cols-6 gap-1 text-[10px]">
-                      {QUICK_DEPTHS.map((presetN) => (
-                        <button
-                          key={presetN}
-                          type="button"
-                          onClick={() => updateAI(ai.seatIndex, { depthN: presetN })}
-                          className={`py-0.5 rounded border transition cursor-pointer whitespace-nowrap text-center ${
-                            ai.depthN === presetN
-                              ? 'bg-amber-400/25 border-amber-300/60 text-amber-100 font-bold'
-                              : 'bg-slate-900/50 border-white/10 text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          {vp.width >= 780 && vp.width < 1024 ? `${presetN}` : `${presetN}步`}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* 3-Tier Vision Selector */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="flex items-center gap-1.5 text-slate-200 font-semibold">
-                        <Eye className="w-3.5 h-3.5 text-sky-300" />
-                        视野模式
-                      </span>
-                      <span className="text-[10px] text-amber-200/80 font-bold">
-                        {ai.depthN}步 × {vInfo.short}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {VISION_MODES.map((vm) => {
-                        const selected = ai.vision === vm;
-                        const label = VISION_LABELS[vm];
-                        return (
-                          <button
-                            key={vm}
-                            type="button"
-                            title={label.desc}
-                            onClick={() => updateAI(ai.seatIndex, { vision: vm })}
-                            className={`py-1.5 px-1 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
-                              selected
-                                ? vm === 'all'
-                                  ? 'bg-amber-400/28 border-amber-300 text-amber-100 shadow'
-                                  : vm === 'teammate'
-                                    ? 'bg-teal-400/25 border-teal-300 text-teal-100 shadow'
-                                    : 'bg-sky-400/25 border-sky-300 text-sky-100 shadow'
-                                : 'bg-slate-900/60 border-white/10 text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
-                            }`}
-                          >
-                            {label.short}
-                          </button>
-                        );
-                      })}
-                    </div>
                   </div>
                 </div>
               );
@@ -494,11 +439,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             )}
 
             <HintConfigControl
-              hintConfig={config.hintConfig ?? { depthN: 8, vision: 'none' }}
+              gameId={config.gameId}
+              hintConfig={hintConfig}
               onChange={(patch) =>
                 onConfigChange({
                   ...config,
-                  hintConfig: { ...(config.hintConfig ?? { depthN: 8, vision: 'none' }), ...patch },
+                  hintConfig: { ...hintConfig, ...patch },
                 })
               }
               placement="up"

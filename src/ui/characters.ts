@@ -1,4 +1,3 @@
-import { VisionMode } from '../engine/core/types';
 import { assetUrl } from './assetUrl';
 
 export interface CharacterProfile {
@@ -63,7 +62,7 @@ export const CHARACTERS: Record<'player' | 'rin' | 'mio' | 'ren', CharacterProfi
     ringBg: 'from-teal-400/30 to-indigo-950/70',
     bio: '沉静温和的星咏搭档，洞悉牌局脉络，总在关键时刻默契援护。',
     quotes: {
-      play: ['交给我来压阵吧。', '搭档，请看我的信号♪', '按推演，这一手最稳妥。', '顺势而为。'],
+      play: ['交给我来压阵吧。', '搭档，请看我的信号♪', '按局势看，这一手最稳妥。', '顺势而为。'],
       bomb: ['星光收束——炸弹开路！', '搭档，机会来了！', '让我为你清出道路。'],
       pass: ['你先走，我来掩护。', '这一轮先过吧。', '过。'],
       bid: ['请交给我吧。'],
@@ -78,36 +77,15 @@ export const CHARACTERS: Record<'player' | 'rin' | 'mio' | 'ren', CharacterProfi
     avatar: assetUrl('assets/avatar-ren.jpg'),
     accentColor: '#34d399',
     ringBg: 'from-emerald-400/30 to-slate-950/75',
-    bio: '头戴黑金贝雷帽的翠眸少女算师，以凌厉多步推演编织天罗地网，笑意里藏着锋芒。',
+    bio: '头戴黑金贝雷帽的翠眸少女算师，以凌厉算力编织天罗地网，笑意里藏着锋芒。',
     quotes: {
-      play: ['一切都在推演之中。', '破绽我已经看穿了。', '优雅地收下这一轮吧。', '下一步，你打算怎么走？'],
+      play: ['一切都在掌控之中。', '破绽我已经看穿了。', '优雅地收下这一轮吧。', '下一步，你打算怎么走？'],
       bomb: ['将死——炸弹奉上。', '计算结束，到此为止。', '毫无悬念的压制。'],
       pass: ['有趣，我先观望。', '保留实力。', '过。'],
       bid: ['胜率已超过七成，叫分。', '底牌归我。'],
       declare: ['主花色已定，请赐教。'],
-      win: ['正如推演所料。'],
+      win: ['正如所料。'],
     },
-  },
-};
-
-export const VISION_LABELS: Record<VisionMode, { short: string; full: string; desc: string; badgeClass: string }> = {
-  none: {
-    short: '仅记牌',
-    full: '无上帝视角 · 仅记牌',
-    desc: '根据本席手牌、已知底牌和公开的出牌记录推演。',
-    badgeClass: 'bg-sky-500/18 text-sky-200 border-sky-400/35',
-  },
-  teammate: {
-    short: '队友视野',
-    full: '队友视野 · 共享手牌',
-    desc: '除记牌外，能看到队友的完整手牌，擅长默契配牌、喂分与留牌掩护。',
-    badgeClass: 'bg-teal-500/20 text-teal-200 border-teal-400/40',
-  },
-  all: {
-    short: '全知视角',
-    full: '全知上帝视角 · 全场明牌',
-    desc: '能看到四家手牌，按所设步数和思考时间比较出法。可算到终局时，会比较最终结算。',
-    badgeClass: 'bg-amber-500/22 text-amber-200 border-amber-400/45',
   },
 };
 
@@ -117,19 +95,4 @@ export function pickCharacterQuote(
 ): string {
   const list = CHARACTERS[charId].quotes[category];
   return list[Math.floor(Math.random() * list.length)] ?? '';
-}
-
-export function getDepthTitle(n: number): string {
-  if (n <= 2) return '初阶直觉';
-  if (n <= 4) return '一圈精算';
-  if (n <= 8) return '两圈策士';
-  if (n <= 16) return '大师深算';
-  if (n <= 32) return '宗师纵横';
-  if (n <= 60) return '神算终盘';
-  return '终局绝算';
-}
-
-export function formatDepthRounds(n: number, seatCount: number): string {
-  const rounds = Math.round((n / seatCount) * 10) / 10;
-  return `约 ${rounds} 圈`;
 }

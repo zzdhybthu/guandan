@@ -1,4 +1,3 @@
-import { preloadTractorWeights } from '#tractor-weights';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -10,14 +9,18 @@ import {
   RANK_LABELS,
   SUIT_NAMES_ZH,
   SUIT_SYMBOLS,
-  VisionMode,
 } from '../../engine/core/types';
 import { recordDecision, type TableReplay, type RecordedDecision } from '../../engine/ai/replay';
+import {
+  getAITierMeta,
+  getDefaultHintTier,
+  getGameAITiers,
+  recommendBashifenDeclarationFair,
+} from '../../engine/ai/tierMeta';
 import { AnyGameState, getGamePlugin } from '../../engine';
-import { getMoveKey } from '../../engine/ai/solver';
 import { assetUrl } from '../assetUrl';
 import { SalonEmblem } from './SalonEmblem';
-import { GameMove } from '../../engine/core/registry';
+import { GameMove, getMoveKey } from '../../engine/core/registry';
 import { GuandanCombo } from '../../engine/games/guandan/types';
 import {
   analyzeGuandanCombo,
@@ -48,7 +51,6 @@ import {
 } from '../../engine/games/bashifen/rules';
 import {
   applyBashifenDeclaration,
-  recommendBashifenDeclaration,
   drawOneBashifenCard,
   placeHumanBashifenDraw,
 } from '../../engine/games/bashifen/plugin';
@@ -62,7 +64,7 @@ import {
   resolveRankCalloutClip,
   voicePack,
 } from '../../audio/voicePack';
-import { CHARACTERS, formatDepthRounds, getDepthTitle, pickCharacterQuote, VISION_LABELS } from '../characters';
+import { CHARACTERS, pickCharacterQuote } from '../characters';
 import { PlayingCard, PlayingCardBadges } from './PlayingCard';
 import { CardBack } from './CardBack';
 import { DrawPileArea } from './DrawPileArea';
@@ -71,6 +73,7 @@ import { SeatPanel } from './SeatPanel';
 import { CardCounterModal } from './CardCounterModal';
 import { VfxEvent, VfxOverlay } from './VfxOverlay';
 import { HintConfigControl } from './HintConfigControl';
+import { AITierSlider } from './AITierSlider';
 import { getStageRoot, useViewport } from '../useViewport';
 import {
   ArrowLeft,
@@ -138,8 +141,12 @@ export const GameTable: React.FC<GameTableProps> = ({
   const playedCardSize: 'xs' | 'sm' = vp.isMobile || vp.isCompactHeight ? 'xs' : 'sm';
 
   useEffect(() => {
-    if (config.gameId === 'bashifen') void preloadTractorWeights();
-  }, [config.gameId]);
+    const ids = new Set<string>(config.aiConfigs.map((a) => a.aiTierId));
+    if (config.hintConfig?.aiTierId) ids.add(config.hintConfig.aiTierId);
+    for (const tid of ids) {
+      void aiClient.preload(config.gameId, tid);
+    }
+  }, [config.gameId, config.aiConfigs, config.hintConfig]);
   const [state, setState] = useState<AnyGameState>(() => plugin.createInitialState(config));
   const [prevGuandanFinish, setPrevGuandanFinish] = useState<number[] | undefined>(undefined);
 
@@ -175,13 +182,17 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [emoteMenuOpen, setEmoteMenuOpen] = useState(false);
 
   const hintConfig: HintConfig = useMemo(
-    () => config.hintConfig ?? { depthN: 8, vision: 'none' },
-    [config.hintConfig],
+    () => config.hintConfig ?? { aiTierId: getDefaultHintTier(config.gameId) },
+    [config.hintConfig, config.gameId],
+  );
+  const hintMeta = useMemo(
+    () => getAITierMeta(state.gameId, hintConfig.aiTierId),
+    [state.gameId, hintConfig.aiTierId],
   );
   const hintCacheRef = useRef<{
     key: string;
     rankedMoves: GameMove[];
-    achievedDepth: number;
+    tierTag: string;
   } | null>(null);
 
   const hintGeneration = useRef(0);
@@ -674,7 +685,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       setState((prev) => {
         const next = plugin.applyMove(prev, move) as AnyGameState;
         if (next.turnCounter !== prev.turnCounter + 1) return prev;
-        const replay = roundReplay.current ??= { format: 'table-round-v1', initial: prev, actions: [], result: null };
+        const replay = roundReplay.current ??= { format: 'table-round-v2', initial: prev, actions: [], result: null };
         const turn = prev.turnCounter - replay.initial.turnCounter;
         const suggestion = displayedHint.current;
         replay.actions[turn] = recordDecision(prev, move, suggestion?.turn === prev.turnCounter ? suggestion.value : undefined);
@@ -836,7 +847,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         const actor = state.players[stats.seat];
         if (actor && !actor.isHuman) {
           const prevProb = lastWinProbRef.current[stats.seat];
-          const currProb = evalScoreToWinProb(stats.score);
+          const currProb = typeof stats.winProb === 'number' ? stats.winProb : evalScoreToWinProb(stats.score);
           lastWinProbRef.current[stats.seat] = currProb;
 
           const lastSpokeTurn = lastVoiceTurnRef.current[stats.seat] ?? -10;
@@ -854,21 +865,21 @@ export const GameTable: React.FC<GameTableProps> = ({
                 triggerVfx(
                   '给阿姨倒一杯卡布奇诺！',
                   'cappuccino',
-                  `N=${stats.depthN} 步估算胜率飙升 ${reaction.prevWinProbPct}% → ${reaction.winProbPct}%`,
+                  `${stats.aiTierName} 估算胜率飙升 ${reaction.prevWinProbPct}% → ${reaction.winProbPct}%`,
                   { name: actor.name, avatar: char.avatar },
                 );
               } else if (reaction.kind === 'high_win') {
                 triggerVfx(
                   reaction.text,
                   'gold',
-                  `${actor.name} · N=${stats.depthN}步估算胜率 ${reaction.winProbPct}%`,
+                  `${actor.name} · ${stats.aiTierName} 估算胜率 ${reaction.winProbPct}%`,
                   { name: actor.name, avatar: char.avatar },
                 );
               } else if (reaction.kind === 'low_win') {
                 triggerVfx(
                   reaction.text,
                   'violet',
-                  `${actor.name} · N=${stats.depthN}步估算胜率 ${reaction.winProbPct}%`,
+                  `${actor.name} · ${stats.aiTierName} 估算胜率 ${reaction.winProbPct}%`,
                   { name: actor.name, avatar: char.avatar },
                 );
               }
@@ -902,14 +913,13 @@ export const GameTable: React.FC<GameTableProps> = ({
     const gen = sessionGenRef.current;
     const seat = currentSeat;
     const aiCfg = state.players[seat]?.aiConfig;
-    const depthN = aiCfg?.depthN ?? 3;
-    const vision: VisionMode = aiCfg?.vision ?? 'none';
+    const aiTierId = aiCfg?.aiTierId ?? getDefaultHintTier(state.gameId);
 
     setThinkingSeat(seat);
     const startTs = performance.now();
 
     aiClient
-      .solve(state.gameId, state, seat, { depthN, vision })
+      .solve(state.gameId, state, seat, { aiTierId })
       .then((res) => {
         if (gen !== sessionGenRef.current) return;
         const elapsed = performance.now() - startTs;
@@ -1228,20 +1238,20 @@ export const GameTable: React.FC<GameTableProps> = ({
     commitMove({ type: 'pass', seat: 0, label: '不出' });
   }, [state.phase, currentSeat, commitMove]);
 
-  const applyHintMove = useCallback((pick: GameMove, achievedDepth: number, rankIdx: number, total: number) => {
+  const applyHintMove = useCallback((pick: GameMove, tierTag: string, rankIdx: number, total: number) => {
     displayedHint.current = { turn: state.turnCounter, value: { config: hintConfig, moveKey: getMoveKey(pick) } };
     const suffix = total > 1 && rankIdx > 0 ? ` · 备选${rankIdx}` : '';
     if (pick.type === 'bid') {
       setSelectedIds(new Set());
       setSelectedInterpKey(undefined);
-      setHintSuggestion(`建议：${pick.label}（${achievedDepth}步${suffix}）`);
+      setHintSuggestion(`建议：${pick.label}（${tierTag}${suffix}）`);
       soundEngine.playSelect(true);
       return;
     }
     if (pick.type === 'pass' || !pick.cards || pick.cards.length === 0) {
       setSelectedIds(new Set());
       setSelectedInterpKey(undefined);
-      setHintSuggestion(`建议：不出（${achievedDepth}步${suffix}）`);
+      setHintSuggestion(`建议：不出（${tierTag}${suffix}）`);
       soundEngine.playPass();
       return;
     }
@@ -1250,7 +1260,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (maybeCombo?.interpretationKey) {
       setSelectedInterpKey(maybeCombo.interpretationKey);
     }
-    setHintSuggestion(`建议：${pick.label}（${achievedDepth}步${suffix}）`);
+    setHintSuggestion(`建议：${pick.label}（${tierTag}${suffix}）`);
     soundEngine.playSelect(true);
   }, [state.turnCounter, hintConfig]);
 
@@ -1262,52 +1272,52 @@ export const GameTable: React.FC<GameTableProps> = ({
       return;
     }
 
-    const cacheKey = `${state.gameId}|${state.phase}|${state.turnCounter}|${hintConfig.depthN}|${hintConfig.vision}`;
+    const cacheKey = `${state.gameId}|${state.phase}|${state.turnCounter}|${hintMeta.id}`;
     if (hintCacheRef.current && hintCacheRef.current.key === cacheKey) {
-      const { rankedMoves, achievedDepth } = hintCacheRef.current;
+      const { rankedMoves, tierTag } = hintCacheRef.current;
       const idx = hintCursor % rankedMoves.length;
       setHintCursor((c) => c + 1);
-      applyHintMove(rankedMoves[idx], achievedDepth, idx, rankedMoves.length);
+      applyHintMove(rankedMoves[idx], tierTag, idx, rankedMoves.length);
       return;
     }
 
     const gen = sessionGenRef.current;
     const request = ++hintGeneration.current;
     setHintLoading(true);
-    setHintSuggestion(`正在推演 ${hintConfig.depthN} 步…`);
+    setHintSuggestion(`${hintMeta.name} 思考中…`);
 
     aiClient
       .solve(state.gameId, state, 0, {
-        depthN: hintConfig.depthN,
-        vision: hintConfig.vision,
+        aiTierId: hintMeta.id,
       })
       .then((res) => {
         if (gen !== sessionGenRef.current || request !== hintGeneration.current) return;
         setHintLoading(false);
 
-        const ranked = res.suggestedMoves;
+        const bestKey = getMoveKey(res.move);
+        const others = legalMoves.filter((m) => getMoveKey(m) !== bestKey).slice(0, 4);
+        const ranked = [res.move, ...others];
+        const tierTag = `T${hintMeta.rank} ${hintMeta.name}`;
         hintCacheRef.current = {
           key: cacheKey,
           rankedMoves: ranked,
-          achievedDepth: res.stats.achievedDepth,
+          tierTag,
         };
         setHintCursor(1);
-        applyHintMove(ranked[0], res.stats.achievedDepth, 0, ranked.length);
+        applyHintMove(ranked[0], tierTag, 0, ranked.length);
       })
       .catch((err) => {
         if (gen !== sessionGenRef.current || request !== hintGeneration.current) return;
         setHintLoading(false);
         if (String(err?.message).includes('AI_CANCELLED')) return;
-        const fallback = legalMoves.slice();
-        if (fallback.length > 0) {
-          fallback.sort((a, b) => plugin.scoreMoveForOrdering(state, b) - plugin.scoreMoveForOrdering(state, a));
-          applyHintMove(fallback[0], 1, 0, fallback.length);
+        if (legalMoves.length > 0) {
+          applyHintMove(legalMoves[0], `T${hintMeta.rank}`, 0, legalMoves.length);
         } else {
           setHintSuggestion('建议：不出');
           soundEngine.playPass();
         }
       });
-  }, [currentSeat, hintLoading, plugin, state, hintConfig, hintCursor, applyHintMove]);
+  }, [currentSeat, hintLoading, plugin, state, hintMeta, hintCursor, applyHintMove]);
 
   const handleSortByRank = useCallback(() => {
     const sorted =
@@ -1357,7 +1367,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             className="flex items-center gap-1.5 px-3 py-1.5 md:py-2 rounded-xl bg-indigo-900/80 hover:bg-indigo-800 border border-indigo-300/40 text-indigo-100 text-xs font-bold cursor-pointer disabled:opacity-75 whitespace-nowrap"
           >
             {hintLoading ? <Loader2 className="w-3.5 h-3.5 text-amber-300 animate-spin" /> : <Lightbulb className="w-3.5 h-3.5 text-amber-300" />}
-            {hintLoading ? '推演叫分中…' : `AI 建议 (N=${hintConfig.depthN})`}
+            {hintLoading ? '思考叫分中…' : `AI 建议 (T${hintMeta.rank})`}
           </button>
           {hintSuggestion && (
             <div className="px-2.5 py-1 rounded-full bg-indigo-950/85 border border-indigo-300/40 text-amber-200 text-[11px] font-bold whitespace-nowrap">
@@ -1405,7 +1415,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             className="flex items-center gap-1.5 px-3.5 py-1.5 md:py-2 rounded-xl bg-indigo-900/80 hover:bg-indigo-800 border border-indigo-300/40 text-indigo-100 text-xs font-bold cursor-pointer disabled:opacity-75 whitespace-nowrap"
           >
             {hintLoading ? <Loader2 className="w-3.5 h-3.5 text-amber-300 animate-spin" /> : <Lightbulb className="w-3.5 h-3.5 text-amber-300" />}
-            {hintLoading ? '推演选底中…' : `AI 推荐扣底 (N=${hintConfig.depthN})`}
+            {hintLoading ? '思考选底中…' : `AI 推荐扣底 (T${hintMeta.rank})`}
           </button>
           {hintSuggestion && (
             <div className="px-2.5 py-1 rounded-full bg-indigo-950/85 border border-indigo-300/40 text-amber-200 text-[11px] font-bold whitespace-nowrap">
@@ -1442,7 +1452,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             className="flex items-center gap-1.5 px-3.5 py-1.5 md:py-2 rounded-xl bg-indigo-900/80 hover:bg-indigo-800 border border-indigo-300/40 text-indigo-100 text-xs font-bold cursor-pointer disabled:opacity-75 whitespace-nowrap"
           >
             {hintLoading ? <Loader2 className="w-3.5 h-3.5 text-amber-300 animate-spin" /> : <Lightbulb className="w-3.5 h-3.5 text-amber-300" />}
-            {hintLoading ? '推演中…' : `AI 提示${task.stage === 'tribute' ? '进贡' : '还贡'} (N=${hintConfig.depthN})`}
+            {hintLoading ? '思考中…' : `AI 提示${task.stage === 'tribute' ? '进贡' : '还贡'} (T${hintMeta.rank})`}
           </button>
           {hintSuggestion && (
             <div className="px-2.5 py-1 rounded-full bg-indigo-950/85 border border-indigo-300/40 text-amber-200 text-[11px] font-bold whitespace-nowrap">
@@ -1473,7 +1483,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
 
     return null;
-  }, [state, currentSeat, selectedCards, humanValidation.canPlay, commitMove, hintLoading, handleHint, hintConfig.depthN, hintSuggestion]);
+  }, [state, currentSeat, selectedCards, humanValidation.canPlay, commitMove, hintLoading, handleHint, hintMeta.rank, hintSuggestion]);
 
   // Helper: seat role tag for SeatPanel
   const getSeatRole = (seat: number): { tag?: string; tone?: 'gold' | 'teal' | 'rose' | 'violet' } => {
@@ -1788,6 +1798,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           {vp.width >= 640 && (
             <div>
               <HintConfigControl
+                gameId={state.gameId}
                 hintConfig={hintConfig}
                 onChange={updateHintConfig}
                 placement="down"
@@ -1974,6 +1985,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               <>
                 <div className="absolute top-0 left-0 z-30">
                   <SeatPanel
+                    gameId={state.gameId}
                     player={leftSeatPlayer}
                     cardCount={state.hands[leftSeatPlayer.seat].length}
                     isActiveTurn={currentSeat === leftSeatPlayer.seat}
@@ -1988,6 +2000,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </div>
                 <div className="absolute top-0 right-0 z-30">
                   <SeatPanel
+                    gameId={state.gameId}
                     player={rightSeatPlayer}
                     cardCount={state.hands[rightSeatPlayer.seat].length}
                     isActiveTurn={currentSeat === rightSeatPlayer.seat}
@@ -2005,6 +2018,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
             {topSeatPlayer ? (
               <SeatPanel
+                gameId={state.gameId}
                 player={topSeatPlayer}
                 cardCount={state.hands[topSeatPlayer.seat].length}
                 isActiveTurn={currentSeat === topSeatPlayer.seat}
@@ -2048,6 +2062,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             >
               {!vp.isCompactHeight && (
                 <SeatPanel
+                  gameId={state.gameId}
                   player={leftSeatPlayer}
                   cardCount={state.hands[leftSeatPlayer.seat].length}
                   isActiveTurn={currentSeat === leftSeatPlayer.seat}
@@ -2089,7 +2104,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   onToggleAutoDeal={() => setAutoDealOn((v) => !v)}
                   bashifenDeclarations={bashifenHumanDeclarations}
                   recommendTrump={state.gameId === 'bashifen' && bashifenHumanDeclarations.length ? () => {
-                    const call = recommendBashifenDeclaration(state, 0, hintConfig.vision, hintConfig.depthN);
+                    const call = recommendBashifenDeclarationFair(state, 0);
                     return call ? `建议${state.declaration ? '反主' : '亮主'} ${call.suit === 'joker' ? '无主' : SUIT_NAMES_ZH[call.suit]}` : '建议暂缓亮主';
                   } : undefined}
                   currentBashifenDecl={state.gameId === 'bashifen' ? state.declaration : null}
@@ -2136,6 +2151,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               </div>
               {!vp.isCompactHeight && (
                 <SeatPanel
+                  gameId={state.gameId}
                   player={rightSeatPlayer}
                   cardCount={state.hands[rightSeatPlayer.seat].length}
                   isActiveTurn={currentSeat === rightSeatPlayer.seat}
@@ -2212,6 +2228,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
         {/* ===== HUMAN INTERACTIVE HAND DOCK ===== */}
         <HandDock
+          gameId={state.gameId}
           hand={state.hands[0]}
           slots={slots}
           onSlotsChange={setSlots}
@@ -2454,66 +2471,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                 </button>
               </div>
 
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs gap-1">
-                  <span className="text-slate-200 font-bold whitespace-nowrap">推演步数 N</span>
-                  <span className="text-amber-300 font-black whitespace-nowrap">
-                    N={editingAiPlayer.aiConfig.depthN}步 ({formatDepthRounds(editingAiPlayer.aiConfig.depthN, 4)} · {getDepthTitle(editingAiPlayer.aiConfig.depthN)})
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={1}
-                  max={120}
-                  value={editingAiPlayer.aiConfig.depthN}
-                  onChange={(e) =>
-                    updateLiveAiConfig(editingAiPlayer.seat, { depthN: Number(e.target.value) })
-                  }
-                  className="w-full accent-amber-400 cursor-pointer"
-                />
-                <div className="grid grid-cols-6 gap-1 text-[10px]">
-                  {[4, 8, 16, 32, 60, 120].map((presetN) => (
-                    <button
-                      key={presetN}
-                      type="button"
-                      onClick={() => updateLiveAiConfig(editingAiPlayer.seat, { depthN: presetN })}
-                      className={`py-1 rounded-lg border transition cursor-pointer whitespace-nowrap ${
-                        editingAiPlayer.aiConfig?.depthN === presetN
-                          ? 'bg-amber-400/25 border-amber-300 text-amber-100 font-bold'
-                          : 'bg-slate-900/70 border-white/10 text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {presetN}步
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="text-xs text-slate-200 font-bold flex items-center gap-1.5">
-                  <Eye className="w-3.5 h-3.5 text-sky-300" />
-                  视野模式
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(['none', 'teammate', 'all'] as VisionMode[]).map((vm) => (
-                    <button
-                      key={vm}
-                      type="button"
-                      onClick={() => updateLiveAiConfig(editingAiPlayer.seat, { vision: vm })}
-                      className={`py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer whitespace-nowrap ${
-                        editingAiPlayer.aiConfig?.vision === vm
-                          ? 'bg-amber-400/28 border-amber-300 text-amber-100'
-                          : 'bg-slate-900/70 border-white/10 text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {VISION_LABELS[vm].short}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-[10px] md:text-[11px] text-slate-400">
-                  {VISION_LABELS[editingAiPlayer.aiConfig.vision].desc}
-                </p>
-              </div>
+              <AITierSlider
+                tiers={getGameAITiers(state.gameId)}
+                value={editingAiPlayer.aiConfig.aiTierId}
+                onChange={(aiTierId) => updateLiveAiConfig(editingAiPlayer.seat, { aiTierId })}
+                accent={editingAiPlayer.seat === 2 ? 'teal' : 'amber'}
+                label="AI 档位"
+              />
 
               <button
                 type="button"

@@ -1,41 +1,35 @@
-"""Plot benchmark results into publication-quality figures.
+"""Generate publication-quality round-robin benchmark figures for all three games.
 
 Usage:
-    python3 scripts/ai/plot.py [directory]
+    python3 scripts/ai/plot.py [benchmarks_dir]
 
-Reads guandan.json, doudizhu.json, and bashifen.json from [directory]
-(defaults to <repo>/benchmarks) and generates:
-  - strength.png  : 3x2 curve dashboard (Full-Round Win Rate vs N + Exhaustive Endgame Hit Rate vs N)
-  - breakdown.png : 3x2 opponent-breakdown win rate & decision latency dashboard
+Reads `guandan-roundrobin.json`, `doudizhu-roundrobin.json`, and
+`bashifen-roundrobin.json` from [benchmarks_dir] (default: benchmarks/) and emits:
+  - guandan-roundrobin.png
+  - doudizhu-roundrobin.png
+  - bashifen-roundrobin.png
+  - overview-ladders.png
 """
 
 from __future__ import annotations
 
 import json
 import sys
-from collections import defaultdict
-from itertools import product
 from pathlib import Path
 
 import matplotlib
 
 matplotlib.use("Agg")
+import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
-import matplotlib.ticker as mtick
 import numpy as np
 from matplotlib import font_manager
 
 GAMES = [
-    ("guandan", "掼蛋 · 2v2 双副牌", "DanLM / 1st-lalala"),
-    ("doudizhu", "四人斗地主 · 1v3 双副牌", "Shanghai Java 引擎"),
-    ("bashifen", "八十分 · 2v2 双副牌", "ChannonTian / 80fen"),
+    ("guandan", "掼蛋 · 2v2 双副牌", "#2563eb"),
+    ("doudizhu", "四人斗地主 · 1v3 双副牌", "#d97706"),
+    ("bashifen", "八十分 · 2v2 双副牌", "#059669"),
 ]
-VIEWS = ["none", "teammate", "all"]
-VIEW_META = {
-    "none": {"label": "仅记牌 (none)", "color": "#2563eb", "marker": "o", "ls": "-"},
-    "teammate": {"label": "队友可见 (teammate)", "color": "#059669", "marker": "s", "ls": "--"},
-    "all": {"label": "全知视角 (all)", "color": "#d97706", "marker": "^", "ls": "-."},
-}
 
 BG_FIG = "#f8fafc"
 BG_AX = "#ffffff"
@@ -46,401 +40,322 @@ BORDER = "#cbd5e1"
 
 
 def configure_fonts() -> None:
-    for family in ["Noto Sans CJK SC", "Noto Sans CJK JP", "Microsoft YaHei", "PingFang SC", "Droid Sans Fallback"]:
+    for family in [
+        "Noto Sans CJK SC",
+        "Noto Sans CJK JP",
+        "Microsoft YaHei",
+        "PingFang SC",
+        "Droid Sans Fallback",
+    ]:
         try:
             font_manager.findfont(family, fallback_to_default=False)
             plt.rcParams["font.family"] = family
             break
         except ValueError:
             continue
-    else:
-        raise SystemExit("Install a Chinese font (e.g. Noto Sans CJK SC) before plotting")
 
-    plt.rcParams.update({
-        "axes.unicode_minus": False,
-        "text.color": INK,
-        "axes.labelcolor": INK,
-        "xtick.color": MUTED,
-        "ytick.color": MUTED,
-        "axes.edgecolor": BORDER,
-        "axes.linewidth": 0.9,
-        "figure.facecolor": BG_FIG,
-        "axes.facecolor": BG_AX,
-    })
-
-
-def load_game(directory: Path, game: str) -> dict:
-    data = json.loads((directory / f"{game}.json").read_text(encoding="utf-8"))
-    depths = data["depths"]
-    if data["game"] != game or data["views"] != VIEWS or not depths:
-        raise ValueError(f"{game}: unexpected axes")
-
-    keys = list(product(VIEWS, depths))
-    n_deals = len(data["rounds"])
-    if not n_deals or len({r["seed"] for r in data["rounds"]}) != n_deals:
-        raise ValueError(f"{game}: empty or duplicate round deals")
-
-    wins = np.zeros((len(VIEWS), len(depths)), dtype=float)
-    margins = np.zeros((len(VIEWS), len(depths)), dtype=float)
-    max_ms_samples = [[[] for _ in depths] for _ in VIEWS]
-    opp_wins: dict[str, np.ndarray] = defaultdict(lambda: np.zeros((len(VIEWS), len(depths)), dtype=float))
-    opp_games: dict[str, np.ndarray] = defaultdict(lambda: np.zeros((len(VIEWS), len(depths)), dtype=float))
-
-    for deal in data["rounds"]:
-        opp = deal["opponent"]
-        by_key = {(row["vision"], row["depthN"]): row for row in deal["cells"]}
-        if len(deal["cells"]) != len(keys) or set(by_key) != set(keys):
-            raise ValueError(f"{game}: missing or duplicate round cell")
-        for vi, v in enumerate(VIEWS):
-            for di, d in enumerate(depths):
-                row = by_key[(v, d)]
-                pair = row["wins"]
-                if len(pair) != 2 or any(x not in (0, 1) for x in pair):
-                    raise ValueError(f"{game}: invalid win pair")
-                w = sum(pair)
-                wins[vi, di] += w
-                margins[vi, di] += row.get("margin", 0)
-                max_ms_samples[vi][di].append(row.get("maxMs", 0))
-                opp_wins[opp][vi, di] += w
-                opp_games[opp][vi, di] += 2
-
-    total_games = 2 * n_deals
-    rates = wins / total_games
-    ses = np.sqrt(np.clip(rates * (1.0 - rates), 0.0, 1.0) / total_games)
-
-    n_end = len(data["endgames"])
-    if not n_end or len({r["seed"] for r in data["endgames"]}) != n_end:
-        raise ValueError(f"{game}: empty or duplicate endgames")
-    hits = np.zeros((len(VIEWS), 120), dtype=float)
-    for deal in data["endgames"]:
-        rows = deal["hits"]
-        if len(rows) != len(VIEWS) or any(len(r) != 120 or set(r) - {"0", "1"} for r in rows):
-            raise ValueError(f"{game}: invalid endgame bitstring")
-        hits += [[int(ch) for ch in r] for r in rows]
-    endgame_rates = hits / n_end
-
-    p95_ms = np.array([[np.percentile(samples, 95) for samples in row] for row in max_ms_samples])
-    med_ms = np.array([[np.median(samples) for samples in row] for row in max_ms_samples])
-
-    return {
-        "depths": depths,
-        "n_deals": n_deals,
-        "total_games_per_cell": total_games,
-        "n_endgames": n_end,
-        "rates": rates,
-        "ses": ses,
-        "margins": margins,
-        "endgame_rates": endgame_rates,
-        "opp_wins": opp_wins,
-        "opp_games": opp_games,
-        "p95_ms": p95_ms,
-        "med_ms": med_ms,
-    }
+    plt.rcParams.update(
+        {
+            "axes.unicode_minus": False,
+            "text.color": INK,
+            "axes.labelcolor": INK,
+            "xtick.color": MUTED,
+            "ytick.color": MUTED,
+            "axes.edgecolor": BORDER,
+            "axes.linewidth": 0.9,
+            "figure.facecolor": BG_FIG,
+            "axes.facecolor": BG_AX,
+        }
+    )
 
 
-def style_axis(ax: plt.Axes) -> None:
-    ax.grid(True, linestyle="--", linewidth=0.7, color=GRID, zorder=0)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.tick_params(labelsize=9.5)
+def short_label(row: dict) -> str:
+    rank = row["rankWeakToStrong"]
+    name = row["name"]
+    if len(name) > 20:
+        name = name[:19] + "…"
+    return f"T{rank} {name}"
 
 
-def plot_strength(directory: Path, loaded: dict[str, dict]) -> None:
-    fig, axes = plt.subplots(3, 2, figsize=(15.2, 12.0), gridspec_kw={"width_ratios": [1.18, 1.0]})
-    fig.subplots_adjust(left=0.068, right=0.972, top=0.835, bottom=0.060, wspace=0.17, hspace=0.36)
+def plot_game_matrix(directory: Path, game_id: str, title_zh: str, accent: str, data: dict) -> None:
+    standings = data["standings"]
+    n = len(standings)
+    mat_raw = data["pairwiseWinRate"]
+    mat = np.full((n, n), np.nan, dtype=float)
+    for i in range(n):
+        for j in range(n):
+            if i != j and mat_raw[i][j] is not None:
+                mat[i, j] = float(mat_raw[i][j])
 
-    first_game = loaded[GAMES[0][0]]
-    depths = first_game["depths"]
-    n_cells_games = first_game["total_games_per_cell"]
-    total_rounds = sum(loaded[g]["total_games_per_cell"] * len(loaded[g]["depths"]) * len(VIEWS) for g, _, _ in GAMES)
-    total_endgames = sum(loaded[g]["n_endgames"] for g, _, _ in GAMES)
+    labels = [short_label(s) for s in standings]
+    short_cols = [f"T{s['rankWeakToStrong']}" for s in standings]
+    win_rates = np.array([s["avgWinRate"] / 100.0 for s in standings])
+    elos = [s["elo"] for s in standings]
+    latencies = [s["avgMs"] for s in standings]
+    games_per_pair = data["gamesPerPair"]
+    total_games = data["totalGames"]
 
+    # Scale canvas height smoothly for uncapped 20..30-bot matrices
+    fig_h = max(8.2, 0.36 * n + 2.4)
+    fig_w = max(17.5, 0.44 * n + 8.0)
+    fig = plt.figure(figsize=(fig_w, fig_h), dpi=180)
+    gs = fig.add_gridspec(
+        1,
+        2,
+        width_ratios=[1.22, 1.0],
+        wspace=0.22,
+        left=0.135,
+        right=0.97,
+        top=0.885,
+        bottom=0.075,
+    )
+    ax_hm = fig.add_subplot(gs[0, 0])
+    ax_bar = fig.add_subplot(gs[0, 1])
+
+    # Title Banner
     fig.suptitle(
-        "愚者牌庄 AI 策略全维度实测曲线（稠密推演步数 N × 三档信息视野）",
-        fontsize=17,
+        f"{title_zh} — {n} 档零偷看开源 AI 两两镜像循环赛",
+        fontsize=16.0,
         fontweight="bold",
-        color=INK,
-        y=0.968,
+        y=0.962,
     )
     fig.text(
         0.5,
-        0.930,
-        f"全矩阵共 {total_rounds:,} 局换边完整 4 人对局（每格 {n_cells_games} 局，阴影为 ±1 SE 标准误） + "
-        f"{total_endgames} 个四手明牌穷举残局（N = 1..120 逐档验证）",
+        0.922,
+        f"共 {total_games:,} 局镜像对局（每对 {games_per_pair:,} 局，单 AI 参与 {games_per_pair * (n - 1):,} 局） · 按 Bradley-Terry Elo 从弱 (T1) 到强 (T{n}) 排序",
         ha="center",
         fontsize=10.5,
         color=MUTED,
     )
 
-    # Shared clean top legend
-    handles = [
-        plt.Line2D(
-            [0],
-            [0],
-            color=VIEW_META[v]["color"],
-            marker=VIEW_META[v]["marker"],
-            linestyle=VIEW_META[v]["ls"],
-            linewidth=2.3,
-            markersize=6.5,
-            label=VIEW_META[v]["label"],
-        )
-        for v in VIEWS
-    ]
-    fig.legend(
-        handles=handles,
-        loc="upper center",
-        bbox_to_anchor=(0.5, 0.905),
-        ncol=3,
-        frameon=True,
-        facecolor=BG_AX,
-        edgecolor=BORDER,
-        fontsize=10.2,
-        columnspacing=2.2,
-    )
+    # Panel 1: N x N Pairwise Win-Rate Heatmap
+    cmap = plt.get_cmap("RdYlGn").copy()
+    cmap.set_bad(color="#e2e8f0")
+    norm = mcolors.TwoSlopeNorm(vmin=10.0, vcenter=50.0, vmax=90.0)
+    im = ax_hm.imshow(mat, cmap=cmap, norm=norm, aspect="equal")
 
-    x_idx = np.arange(len(depths))
-    x_end = np.arange(1, 121)
+    tick_fs = 7.4 if n >= 22 else 8.6
+    cell_fs = 5.6 if n >= 24 else 6.4 if n >= 18 else 7.8
 
-    for row_i, (game, title, ext_name) in enumerate(GAMES):
-        info = loaded[game]
-        ax_l, ax_r = axes[row_i]
-        style_axis(ax_l)
-        style_axis(ax_r)
+    ax_hm.set_xticks(range(n))
+    ax_hm.set_xticklabels(short_cols, fontsize=tick_fs, fontweight="bold", rotation=45, ha="right")
+    ax_hm.set_yticks(range(n))
+    ax_hm.set_yticklabels(labels, fontsize=tick_fs + 0.4)
+    ax_hm.set_xlabel("对手档位（列） · 单元格数值 = 行 AI 胜率 (%)", fontsize=9.8, labelpad=8)
+    ax_hm.set_title(f"{n} × {n} 两两对战胜率矩阵 (%)", fontsize=12.0, fontweight="bold", pad=10)
 
-        # ---- Left subplot: Full-Round Win Rate vs Dense N ----
-        ax_l.axhline(0.5, color="#94a3b8", linestyle=":", linewidth=1.2, zorder=1)
-        y_min_val = float(np.min(info["rates"] - info["ses"]))
-        y_max_val = float(np.max(info["rates"] + info["ses"]))
-        lo = max(0.35, np.floor((y_min_val - 0.04) * 20) / 20)
-        hi = min(1.00, np.ceil((y_max_val + 0.05) * 20) / 20)
-        ax_l.set_ylim(lo, hi)
+    ax_hm.set_xticks(np.arange(-0.5, n, 1), minor=True)
+    ax_hm.set_yticks(np.arange(-0.5, n, 1), minor=True)
+    ax_hm.grid(which="minor", color="#ffffff", linestyle="-", linewidth=0.7)
+    ax_hm.tick_params(which="minor", bottom=False, left=False)
 
-        end_labels: list[tuple[float, str, str]] = []
-        for vi, v in enumerate(VIEWS):
-            meta = VIEW_META[v]
-            y = info["rates"][vi]
-            se = info["ses"][vi]
-            ax_l.fill_between(x_idx, np.clip(y - se, 0, 1), np.clip(y + se, 0, 1), color=meta["color"], alpha=0.11, zorder=2)
-            ax_l.plot(
-                x_idx,
-                y,
-                color=meta["color"],
-                marker=meta["marker"],
-                linestyle=meta["ls"],
-                linewidth=2.3,
-                markersize=6.0,
-                markeredgecolor="white",
-                markeredgewidth=0.7,
-                zorder=4,
-            )
-            end_labels.append((float(y[-1]), f"{y[-1]:.1%}", meta["color"]))
+    for i in range(n):
+        for j in range(n):
+            if i == j:
+                ax_hm.text(j, i, "—", ha="center", va="center", fontsize=cell_fs + 1.0, color="#64748b")
+            elif not np.isnan(mat[i, j]):
+                val = mat[i, j]
+                txt_color = "#ffffff" if (val <= 24.0 or val >= 78.0) else "#0f172a"
+                fmt = f"{val:.0f}" if n >= 20 else f"{val:.1f}"
+                ax_hm.text(
+                    j,
+                    i,
+                    fmt,
+                    ha="center",
+                    va="center",
+                    fontsize=cell_fs,
+                    fontweight="bold" if abs(val - 50.0) >= 15.0 else "normal",
+                    color=txt_color,
+                )
 
-        # De-conflict right-edge N=120 annotations vertically
-        end_labels.sort(key=lambda t: t[0])
-        min_gap = (hi - lo) * 0.085
-        placed_y: list[float] = []
-        for raw_y, txt, col in end_labels:
-            py = raw_y
-            if placed_y and py - placed_y[-1] < min_gap:
-                py = placed_y[-1] + min_gap
-            py = min(py, hi - (hi - lo) * 0.04)
-            placed_y.append(py)
-            ax_l.annotate(
-                txt,
-                xy=(x_idx[-1], raw_y),
-                xytext=(x_idx[-1] + 0.24, py),
-                fontsize=9.2,
-                fontweight="bold",
-                color=col,
-                va="center",
-                ha="left",
-                arrowprops={"arrowstyle": "-", "color": col, "lw": 0.7, "alpha": 0.5} if abs(py - raw_y) > 0.004 else None,
-            )
+    cbar = fig.colorbar(im, ax=ax_hm, fraction=0.038, pad=0.025)
+    cbar.set_label("行 AI 对列 AI 胜率 (%)", fontsize=9.5)
+    cbar.ax.tick_params(labelsize=8.2)
 
-        # Annotate N=1 for 'none' vision cleanly to highlight total gain
-        y_n1 = float(info["rates"][0, 0])
-        ax_l.annotate(
-            f"N=1: {y_n1:.1%}",
-            xy=(0, y_n1),
-            xytext=(0.15, max(lo + (hi - lo) * 0.08, y_n1 - (hi - lo) * 0.16)),
-            fontsize=8.6,
-            color=VIEW_META["none"]["color"],
-            fontweight="bold",
-            bbox={"boxstyle": "round,pad=0.22", "fc": "#eff6ff", "ec": "#bfdbfe", "lw": 0.8},
-            arrowprops={"arrowstyle": "->", "color": VIEW_META["none"]["color"], "lw": 0.8},
+    # Panel 2: Non-Uniform 0-1 Win-Rate Ladder + Elo + Latency
+    y_pos = np.arange(n)
+    ax_bar.axvline(0.50, color="#94a3b8", linestyle="--", linewidth=1.2, zorder=1)
+    ax_bar.grid(True, axis="x", linestyle=":", linewidth=0.8, color=GRID, zorder=0)
+
+    colors = [mcolors.to_rgba(accent, 0.30 + 0.67 * (i / max(1, n - 1))) for i in range(n)]
+    bars = ax_bar.barh(y_pos, win_rates, height=0.68, color=colors, edgecolor=accent, linewidth=0.6, zorder=2)
+
+    ax_bar.set_yticks(y_pos)
+    ax_bar.set_yticklabels([f"T{s['rankWeakToStrong']}" for s in standings], fontsize=tick_fs + 0.4, fontweight="bold")
+    ax_bar.set_xlim(0.0, 1.16)
+    ax_bar.set_xticks([0.0, 0.25, 0.50, 0.75, 1.00])
+    ax_bar.set_xticklabels(["0.00", "0.25", "0.50\n(均值)", "0.75", "1.00"], fontsize=9.2)
+    ax_bar.set_xlabel(f"{n} 档内实测胜率（界面滑条按此等比例缩放到 0–1）", fontsize=9.8, labelpad=6)
+    ax_bar.set_title(f"{n} 档实力阶梯 · 0–1 胜率 / Elo / 耗时", fontsize=12.0, fontweight="bold", pad=10)
+    ax_bar.spines["top"].set_visible(False)
+    ax_bar.spines["right"].set_visible(False)
+    ax_bar.invert_yaxis()
+
+    bar_fs = 7.4 if n >= 22 else 8.4
+    for idx, (bar, wr, elo, ms) in enumerate(zip(bars, win_rates, elos, latencies)):
+        ms_txt = f"{ms:.1f}ms" if ms >= 1.0 else f"{ms:.2f}ms"
+        ax_bar.text(
+            wr + 0.012,
+            bar.get_y() + bar.get_height() / 2.0,
+            f"{wr:.3f} · Elo {elo} · {ms_txt}",
+            va="center",
+            ha="left",
+            fontsize=bar_fs,
+            fontweight="bold" if idx in (0, n - 1) else "normal",
+            color=INK,
+            bbox=dict(facecolor="#ffffff", edgecolor="none", alpha=0.82, pad=0.6),
+            zorder=4,
         )
 
-        ax_l.set_xlim(-0.35, len(depths) - 0.15 + 1.05)
-        ax_l.set_xticks(x_idx)
-        ax_l.set_xticklabels([str(d) for d in depths])
-        ax_l.yaxis.set_major_formatter(mtick.PercentFormatter(1.0, decimals=0))
-        ax_l.set_ylabel("整局阵营胜率", fontsize=10, fontweight="bold")
-        ax_l.set_title(f"{title} — 整局胜率曲线（含外部引擎 {ext_name}）", fontsize=11.5, fontweight="bold", loc="left", pad=8)
-
-        # ---- Right subplot: Exhaustive Endgame Hit Rate (N = 1..120) ----
-        ax_r.set_ylim(0.38, 1.04)
-        ax_r.set_xlim(1, 125)
-        ax_r.set_xticks([1, 16, 32, 48, 64, 80, 96, 120])
-        ax_r.yaxis.set_major_formatter(mtick.PercentFormatter(1.0, decimals=0))
-        ax_r.set_ylabel("最优首着命中率", fontsize=10, fontweight="bold")
-        ax_r.set_title(f"{title} — 残局穷举最优解命中率（{info['n_endgames']} 局）", fontsize=11.5, fontweight="bold", loc="left", pad=8)
-
-        end_r_labels: list[tuple[float, str, str]] = []
-        for vi, v in enumerate(VIEWS):
-            meta = VIEW_META[v]
-            y_e = info["endgame_rates"][vi]
-            ax_r.step(
-                x_end,
-                y_e,
-                where="post",
-                color=meta["color"],
-                linestyle=meta["ls"],
-                linewidth=2.3,
-                alpha=0.95,
-                zorder=4,
-            )
-            ax_r.scatter([1, 120], [y_e[0], y_e[-1]], color=meta["color"], s=28, zorder=5, edgecolors="white", linewidths=0.6)
-            end_r_labels.append((float(y_e[-1]), f"{y_e[-1]:.1%}", meta["color"]))
-
-        # Clean right-edge labels for endgame hit rate at N=120
-        if len({round(t[0], 4) for t in end_r_labels}) == 1:
-            val0 = end_r_labels[0][0]
-            ax_r.text(
-                120.0,
-                val0 - 0.065,
-                f"三视野均 {val0:.1%}",
-                fontsize=9.2,
-                fontweight="bold",
-                color=INK,
-                va="top",
-                ha="right",
-                bbox={"boxstyle": "round,pad=0.25", "fc": "#f1f5f9", "ec": BORDER, "lw": 0.8},
-            )
-        else:
-            # Sort descending and de-conflict downward from top so labels never pile at 100%
-            end_r_labels.sort(key=lambda t: t[0], reverse=True)
-            placed_r: list[float] = []
-            for raw_y, txt, col in end_r_labels:
-                py = raw_y
-                if placed_r and placed_r[-1] - py < 0.068:
-                    py = placed_r[-1] - 0.068
-                placed_r.append(py)
-                ax_r.text(121.2, py, txt, fontsize=9.1, fontweight="bold", color=col, va="center", ha="left")
-
-        if row_i == 2:
-            ax_l.set_xlabel("推演步数上限 N（稠密实测档位）", fontsize=10.5, fontweight="bold", labelpad=6)
-            ax_r.set_xlabel("推演步数上限 N（1 至 120 逐档穷举）", fontsize=10.5, fontweight="bold", labelpad=6)
-
-    out_path = directory / "strength.png"
-    fig.savefig(out_path, dpi=220, facecolor=BG_FIG)
+    out_path = directory / f"{game_id}-roundrobin.png"
+    fig.savefig(out_path, dpi=180)
     plt.close(fig)
     print(f"Saved {out_path}")
 
 
-def plot_breakdown(directory: Path, loaded: dict[str, dict]) -> None:
-    fig, axes = plt.subplots(2, 3, figsize=(15.0, 7.6), gridspec_kw={"height_ratios": [1.35, 1.0]})
-    fig.subplots_adjust(left=0.065, right=0.975, top=0.84, bottom=0.095, wspace=0.20, hspace=0.35)
+def plot_overview_ladders(directory: Path, loaded: dict[str, dict]) -> None:
+    total_bots = sum(len(d["standings"]) for d in loaded.values())
+    total_all_games = sum(d["totalGames"] for d in loaded.values())
+    fig, axes = plt.subplots(len(GAMES), 1, figsize=(15.5, 6.8), dpi=180, sharex=True)
+    fig.subplots_adjust(left=0.145, right=0.965, top=0.84, bottom=0.10, hspace=0.52)
 
     fig.suptitle(
-        "分对手类型胜率拆解（仅记牌视角）与单步决策耗时分布",
-        fontsize=16,
+        f"愚者牌庄 · 三玩法共 {total_bots} 档零偷看开源 AI 胜率滑条分布（等比例缩放到 0–1）",
+        fontsize=14.8,
         fontweight="bold",
-        color=INK,
-        y=0.955,
+        y=0.96,
     )
     fig.text(
         0.5,
-        0.902,
-        "上排：仅记牌视角 (none) 对抗「外部开源强引擎」vs「内置牌桌策略」的胜率随 N 变化曲线；"
-        "下排：三种视野下单局最慢单步耗时中位数与 P95（ms）",
+        0.90,
+        f"全量不限档收录（累计 {total_all_games:,} 局镜像循环赛）· 最弱档取 0、最强档取 1、中间按实测胜率等比例缩放（虚线为各玩法 50% 均值基准）",
         ha="center",
-        fontsize=10.2,
+        fontsize=10.0,
         color=MUTED,
     )
 
-    for col_i, (game, title, ext_name) in enumerate(GAMES):
-        info = loaded[game]
-        depths = info["depths"]
-        x_idx = np.arange(len(depths))
+    for ax, (game_id, title_zh, accent) in zip(axes, GAMES):
+        data = loaded.get(game_id)
+        if not data:
+            continue
+        standings = data["standings"]
+        n = len(standings)
+        wrs = [s["avgWinRate"] / 100.0 for s in standings]
+        min_wr, max_wr = wrs[0], wrs[-1]
+        span = max(1e-9, max_wr - min_wr)
+        xs = [(w - min_wr) / span for w in wrs]
+        mid50 = (0.50 - min_wr) / span
 
-        # ---- Top row: Opponent breakdown (none vision) ----
-        ax_top = axes[0, col_i]
-        style_axis(ax_top)
-        ax_top.axhline(0.5, color="#94a3b8", linestyle=":", linewidth=1.1, zorder=1)
+        ax.axhline(0, color="#cbd5e1", linewidth=4.5, solid_capstyle="round", zorder=1)
+        if 0.0 < mid50 < 1.0:
+            ax.axvline(mid50, color="#94a3b8", linestyle="--", linewidth=1.0, zorder=0)
+            ax.text(mid50, 0.96, "50% 均值", ha="center", va="bottom", fontsize=7.5, color="#64748b")
+        ax.plot([0.0, 1.0], [0, 0], color=accent, linewidth=5.0, alpha=0.55, solid_capstyle="round", zorder=2)
 
-        ext_key = next((k for k in info["opp_wins"] if k not in ("table", "aggressive", "cautious")), None)
-        opp_series = []
-        if ext_key:
-            opp_series.append((ext_key, f"外部引擎 ({ext_key})", "#dc2626", "o", "-"))
-        if "table" in info["opp_wins"]:
-            opp_series.append(("table", "内置标准桌 (table)", "#2563eb", "s", "--"))
-        if "aggressive" in info["opp_wins"]:
-            opp_series.append(("aggressive", "内置激进桌 (aggressive)", "#059669", "^", "-."))
-
-        for key, lbl, col, mk, ls in opp_series:
-            y = info["opp_wins"][key][0] / np.maximum(1, info["opp_games"][key][0])
-            ax_top.plot(
-                x_idx,
-                y,
-                color=col,
-                marker=mk,
-                linestyle=ls,
-                linewidth=2.2,
-                markersize=5.5,
-                markeredgecolor="white",
-                markeredgewidth=0.6,
-                label=f"{lbl}: {y[-1]:.1%}",
-                zorder=4,
+        # Plot every single bot's scaled slider dot
+        for idx, xp in enumerate(xs):
+            is_end = idx in (0, n - 1)
+            ax.scatter(
+                [xp],
+                [0],
+                s=95 if is_end else 44,
+                color=accent,
+                edgecolor="#ffffff",
+                linewidth=1.5 if is_end else 1.0,
+                zorder=5 if is_end else 4,
             )
 
-        ax_top.set_ylim(0.35, 1.03)
-        ax_top.set_xticks(x_idx)
-        ax_top.set_xticklabels([str(d) for d in depths], fontsize=8.5)
-        ax_top.yaxis.set_major_formatter(mtick.PercentFormatter(1.0, decimals=0))
-        ax_top.set_title(title, fontsize=11.5, fontweight="bold", pad=8)
-        if col_i == 0:
-            ax_top.set_ylabel("仅记牌胜率", fontsize=10, fontweight="bold")
-        ax_top.legend(loc="lower right", frameon=True, facecolor=BG_AX, edgecolor=BORDER, fontsize=8.5)
+        # Select well-spaced milestone labels (always T1, T_last & key jumps)
+        chosen: list[int] = [0]
+        min_x_gap = 0.095
+        for idx in range(1, n - 1):
+            if xs[idx] - xs[chosen[-1]] >= min_x_gap and 1.0 - xs[idx] >= min_x_gap * 0.85:
+                chosen.append(idx)
+        chosen.append(n - 1)
 
-        # ---- Bottom row: Latency vs N (Median + P95 per-game maxMs) ----
-        ax_bot = axes[1, col_i]
-        style_axis(ax_bot)
-        for vi, v in enumerate(VIEWS):
-            meta = VIEW_META[v]
-            med = info["med_ms"][vi]
-            p95 = info["p95_ms"][vi]
-            ax_bot.fill_between(x_idx, med, p95, color=meta["color"], alpha=0.10, zorder=2)
-            ax_bot.plot(
-                x_idx,
-                med,
-                color=meta["color"],
-                marker=meta["marker"],
-                linestyle=meta["ls"],
-                linewidth=2.0,
-                markersize=4.8,
-                label=meta["label"],
-                zorder=4,
+        def spread_positions(vals: list[float], min_gap: float = 0.085) -> list[float]:
+            if len(vals) <= 1:
+                return list(vals)
+            pos = list(vals)
+            for _ in range(50):
+                moved = False
+                for k in range(len(pos) - 1):
+                    gap = pos[k + 1] - pos[k]
+                    if gap < min_gap:
+                        shift = (min_gap - gap) * 0.5
+                        pos[k] = max(0.02, pos[k] - shift)
+                        pos[k + 1] = min(0.98, pos[k + 1] + shift)
+                        moved = True
+                if not moved:
+                    break
+            return pos
+
+        above_list = [idx for pos_i, idx in enumerate(chosen) if pos_i % 2 == 0]
+        below_list = [idx for pos_i, idx in enumerate(chosen) if pos_i % 2 == 1]
+        above_x = dict(zip(above_list, spread_positions([xs[i] for i in above_list])))
+        below_x = dict(zip(below_list, spread_positions([xs[i] for i in below_list])))
+
+        for pos_i, idx in enumerate(chosen):
+            s = standings[idx]
+            xp = xs[idx]
+            wr = wrs[idx]
+            is_above = pos_i % 2 == 0
+            lx = above_x[idx] if is_above else below_x[idx]
+            y_off = 0.42 if is_above else -0.45
+            va = "bottom" if is_above else "top"
+            ax.plot([xp, lx], [0, y_off * 0.78], color=accent, linewidth=0.9, alpha=0.65, zorder=3)
+            label_name = s["name"][:18] if idx in (0, n - 1) else f"T{s['rankWeakToStrong']}"
+            txt = f"T{s['rankWeakToStrong']} {label_name}\n{wr*100:.1f}%" if idx in (0, n - 1) else f"T{s['rankWeakToStrong']}\n{wr*100:.1f}%"
+            ax.text(
+                lx,
+                y_off,
+                txt,
+                ha="center",
+                va=va,
+                fontsize=7.8,
+                fontweight="bold" if idx in (0, n - 1) else "normal",
+                color=INK,
             )
-        ax_bot.set_xticks(x_idx)
-        ax_bot.set_xticklabels([str(d) for d in depths], fontsize=8.5)
-        ax_bot.set_xlabel("推演步数上限 N", fontsize=9.8, fontweight="bold")
-        if col_i == 0:
-            ax_bot.set_ylabel("单局最慢单步耗时 (ms)\n实线=中位数 · 阴影=P95", fontsize=9.5, fontweight="bold")
-        if col_i == 2:
-            ax_bot.legend(loc="upper left", frameon=True, facecolor=BG_AX, edgecolor=BORDER, fontsize=8.3)
 
-    out_path = directory / "breakdown.png"
-    fig.savefig(out_path, dpi=220, facecolor=BG_FIG)
+        ax.set_ylim(-1.15, 1.15)
+        ax.set_yticks([])
+        ax.set_ylabel(
+            f"{title_zh}\n({n} 档 · {data['totalGames']:,} 局)",
+            rotation=0,
+            ha="right",
+            va="center",
+            fontsize=9.3,
+            fontweight="bold",
+            labelpad=12,
+        )
+        for sp in ("top", "right", "left", "bottom"):
+            ax.spines[sp].set_visible(False)
+
+    axes[-1].set_xlim(-0.02, 1.02)
+    axes[-1].set_xticks([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
+    axes[-1].set_xticklabels([f"{x:.1f}" for x in np.linspace(0, 1, 11)], fontsize=9.5)
+    axes[-1].set_xlabel("滑条等比例缩放位置（0.0 = 本玩法最弱档，1.0 = 本玩法最强档）", fontsize=10.5, labelpad=8)
+
+    out_path = directory / "overview-ladders.png"
+    fig.savefig(out_path, dpi=180)
     plt.close(fig)
     print(f"Saved {out_path}")
 
 
 def main() -> None:
     configure_fonts()
-    directory = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / "benchmarks"
-    loaded = {game: load_game(directory, game) for game, _, _ in GAMES}
-    plot_strength(directory, loaded)
-    plot_breakdown(directory, loaded)
+    directory = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("benchmarks")
+    loaded: dict[str, dict] = {}
+    for game_id, title_zh, accent in GAMES:
+        path = directory / f"{game_id}-roundrobin.json"
+        if not path.exists():
+            print(f"Skipping {game_id}: {path} not found yet")
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        loaded[game_id] = data
+        plot_game_matrix(directory, game_id, title_zh, accent, data)
+    if loaded:
+        plot_overview_ladders(directory, loaded)
 
 
 if __name__ == "__main__":

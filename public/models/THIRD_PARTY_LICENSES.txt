@@ -1,0 +1,75 @@
+Third-Party Open-Source AI Models & Algorithms Attribution
+==========================================================
+
+All 79 AI engines integrated into The Fool's Salon are strictly zero-peeking
+(verified via automated hidden-hand reshuffle invariance tests), publicly
+available open-source projects attributed below with their original licenses:
+
+1. Guandan (掼蛋) — 27 AI Engines across 18 Open-Source Repositories
+   - XiyaoWang0519/Borel (MIT): Borel-2 6.44M Transformer + Private Cross-Decoder
+     quantized to guandan/borel-u33728-int8.bin
+   - wlx7/guandan-rl (MIT): guandan-medium.pt LSTM+Q-Net quantized to
+     guandan/wlx7-rl-int8.bin
+   - JolinChenxx/tinglan-guandan (Public): Tinglan Coach v3.1, GDNet & GDHyper
+     neural/CRN/AB engine with weights in guandan/tinglan-nn.json
+   - mlyin/guandan-solver (MIT): DanZero-v6 3-layer Q-Net (guandan/mlyin-danzero-v6.bin)
+     + MC belief rollout solver (Strong & Master)
+   - LindenWang1/guandan & LindenWang1/guandan-model (MIT): Normal, Hard, Expert,
+     Tuned, Refined planners & DMC neural net (guandan/linden-dmc.json,
+     guandan/linden-deep.json)
+   - Choysang/rlcard-guandan (MIT): AAAI 2023 DanZero Q-Net quantized to
+     guandan/danzero-int8.json
+   - shef-wang/guandan-arena (MIT): Fair legacy-v1 2-ply DFS planner
+   - solitern/DeskPark (MIT): Guandan 1-ply lookahead planner
+   - mimaima699-ux/Guandan-Poker-Platform (MIT): Card-counting & MC heuristic
+   - Mereithhh/guandan-lab (MIT): Tempo & Control persona engines
+   - zgdg/guandan-single (MIT): Policy L2 & Belief-PIMC rollout engines
+   - ckfhwph4pw-art/guandan-assistant (MIT): v2.2 6-factor linear advisor
+   - xushuodawawang/guandan-ai-lab (MIT): Hybrid team structure-cost + endgame minimax
+   - Lloomverse/DanKS-Train (MIT): DanKS v1 asset-tier partitioner
+   - xingdream/guandan (Public): 2020 National Competition Top-8 4x16 matrix engine
+   - itsVicOC/guandan (Public): DaiChangsheng hand planner + paired-world CRN guard
+   - floating-life/new-guandan (MIT): 2-step hand-route planner
+
+2. 4-Player 2-Deck Dou Dizhu (四人两副牌斗地主) — 28 AI Engines across 22 Repositories
+   - KUI123555/doudizhu (Public): Pareto-frontier DP & CRN bottom-pinned PIMC search
+   - ayauta/offline-doudizhu (MIT): Pretrained PureNN-DDZ v5 Mobile INT8
+     (ResConv1D + Attention + GRU + Bilinear Q-Net) in doudizhu/ayauta-v5.bin
+   - AtaraxosAI/doudizhu (MIT): KL-anchored 2-ply subgame PCFR+ search
+   - tansongchen/awesome-landlord-bot (MIT): Botzone RHCP recursive partitioner
+   - klaviernox/fiend (MIT): Native 4p 2-deck continuous turn estimator
+   - BaChongYingovo/doudizhu-assistant (MIT): BaChong Go DP & SE-gated CRN-PIMC
+   - GeorgeMLP/fighting-the-landlord-bot (MIT): Determinized UCB1 MCTS
+   - amimibear/FightTheLandlord (Public): 10th PKU Botzone Top-8 evaluator
+   - TypeThe0ry/CardRoomPro (MIT): Hard min-turns + control-cost evaluator
+   - bigerbigernerd/chinese-table-games (MIT): Gatekeeper/follower min-plays planner
+   - ZhouWeikuan/DouDiZhu (Apache-2.0): YunCheng memoized hand-power DP
+   - Chashao-mao/charta-landlords (MIT): Conservative, Balanced, Aggressive & PIMC+AB
+   - justa-cai/doudizhu (MIT): Memoized minHands DP + unseen TOP_BONUS
+   - solitern/DeskPark (MIT): 1-ply split-hand lookahead
+   - TianyiQ/Doudizhu-MCTS (Public): Botzone TiroR28 StructEval & DetMCTS
+   - arctanw666-ops/Botzone-FightTheLandlord2-DouApex (Public): Lock Solver + AB
+   - qq456cvb/doudizhu-baseline (Public): AIIDE-2020 MCTS + transposed AB endgame
+   - fornow330/juyou-qipai (ISC): Native 4p combo-preservation heuristic
+   - changjiuxiong/ddz (Apache-2.0): Structured straight/pair hand-split expert
+   - chchiuleroy/doudizhu-hl (MIT): Heuristic Learning v3 + hypergeometric safe lead
+   - iWoz/doudizhu_solver (MIT): Memoized AND-OR exact endgame solver over PIMC worlds
+   - ShuyaoGao/four-player-doudizhu-rl (MIT): Native 4p greedy baseline
+
+3. Bashifen / Tractor (八十分 / 拖拉机) — 24 AI Engines across 12 Repositories
+   - ChannonTian/80fen (Apache-2.0): v0.7.0, v0.7.67, and 3.3M-game Deep RL nn-rl3
+     policy/bid/bury + belief-net weights quantized to bashifen/nn-rl3-int8.bin
+     and bashifen/nn-rl3-bel-int8.bin
+   - DragonKyro/tractor (MIT): Pretrained v4 Seat-MLP Deep RL quantized to
+     bashifen/dragonkyro-v4.bin
+   - Tony6838/games (MIT): Self-play tuned PIMC rollout Tractor AI
+   - ChannonTian/80fen-contest (Apache-2.0): Kimi-K3, GPT-6 Astra, Opus-5, Zai-GLM
+   - peterkuo/tractor (MIT): Lv.3 Tactical & Lv.6 CRN-PIMC strict-visibility AI
+   - cosmaticdev/Shengji-Bot (MIT): Pretrained Deep RL MLP levels L1–L6 (48k to
+     87.2M rounds) quantized to bashifen/shengji-l1.bin .. shengji-l6.bin
+   - maohuajie1114/shengji (MIT): 62 curriculum-trained self-play weights (champion.txt)
+   - jding92/shengji-online (MIT): Card-knowledge + void-ruff EV scorer
+   - x13502239474-oss/shuang-shengji-pwa (MIT): Public tracker + boss throw + void bury
+   - Weipp7/ShengJi-room (MIT): Hypergeometric throw/ruff probability engine
+   - jerryyyu/open-shengji (MIT): Strong plain lead + point-feeding greedy baseline
+   - Asimovzz/TractorBot (MIT): Botzone TractorBot heuristic baseline

@@ -18,31 +18,23 @@ export interface Card {
 
 export type GameId = 'guandan' | 'doudizhu' | 'bashifen';
 
-/**
- * 3-tier AI Vision Mode (上帝视角开关):
- * - 'none': 无上帝视角，仅记牌 (only sees own hand + public played history)
- * - 'teammate': 队友视野 (sees own hand + teammate's exact hand + public played history)
- * - 'all': 全知上帝视角 (sees all players' exact hands)
- */
-export type VisionMode = 'none' | 'teammate' | 'all';
-
 export interface AISeatConfig {
   seatIndex: number;
   name: string;
   characterId: 'rin' | 'mio' | 'ren';
-  depthN: number;       // N-step search depth (1..120)
-  vision: VisionMode;   // 'none' | 'teammate' | 'all'
+  /** Selected open-source AI tier ID from the active game's roster */
+  aiTierId: string;
 }
 
 export interface HintConfig {
-  depthN: number;       // 1..120 N-step lookahead for Hint button
-  vision: VisionMode;   // 'none' | 'teammate' | 'all'
+  /** Selected open-source AI tier ID for the player's Hint (T) button */
+  aiTierId: string;
 }
 
 export interface GameConfig {
   gameId: GameId;
   aiConfigs: AISeatConfig[]; // Indexed by AI seats (East=1, North=2, West=3)
-  hintConfig?: HintConfig;   // Configurable N-step AI strength for player's Hint (T)
+  hintConfig?: HintConfig;
   ddzRolePref?: 'bid' | 'draw' | 'landlord' | 'peasant'; // 4p Dou Dizhu role mode (default 'draw')
   startingLevel?: Rank;      // For Guandan & Bashifen (default 2)
   enableTribute?: boolean;   // For Guandan subsequent rounds (default true)
@@ -69,57 +61,34 @@ export interface PlayHistoryEntry {
   timestamp: number;
 }
 
+/**
+ * Strictly legal public Card Memory (记牌器).
+ * Records ONLY public information visible to every seated player:
+ * played cards, remaining hand counts per seat, and publicly proven voids.
+ */
 export interface CardMemory {
   deckCount: 1 | 2;
   playedCardIds: string[];
   playedBySeat: Record<number, Card[]>;
   remainingCountsBySeat: Record<number, number>;
-  /**
-   * Inferred constraints per seat from public actions (purely legal inference from played history):
-   * - voidSuits: suits a player failed to follow in Bashifen
-   * - passedMaxSingleRank: if a player passed on a single card, tracks that signal
-   */
-  voidSuitsBySeat: Record<number, (Suit | 'trump')[]>;
+  voidSuitsBySeat: Record<number, Array<Suit | 'trump'>>;
   passedOnRanksBySeat: Record<number, number[]>;
 }
 
 export interface AISearchStats {
   seat: number;
-  depthN: number;
-  achievedDepth: number;
-  vision: VisionMode;
-  terminalRollouts?: number;
-  workersUsed: number;
-  searchMode: 'exact' | 'parallel-exact' | 'parallel-approx';
-  nodesSearched: number;
-  determinizations: number;
+  aiTierId: string;
+  aiTierName: string;
+  aiTierRank: number;
+  /** Empirical win rate (0..1) of this AI tier within the game's full roster */
+  aiWinRate: number;
   score: number;
+  /** Optional 0..1 estimated win probability for character voice cues */
+  winProb?: number;
   elapsedMs: number;
   chosenLabel: string;
-  topCandidates: Array<{ label: string; score: number; moveKey?: string }>;
+  topCandidates: Array<{ label: string; score: number }>;
 }
-
-export interface HandStackGroup {
-  id: string;
-  cardIds: string[];
-  label?: string;
-}
-
-export const SUIT_SYMBOLS: Record<Suit, string> = {
-  spade: '♠',
-  heart: '♥',
-  club: '♣',
-  diamond: '♦',
-  joker: '★',
-};
-
-export const SUIT_NAMES_ZH: Record<Suit, string> = {
-  spade: '黑桃',
-  heart: '红桃',
-  club: '梅花',
-  diamond: '方块',
-  joker: '王',
-};
 
 export const RANK_LABELS: Record<Rank, string> = {
   2: '2',
@@ -139,30 +108,32 @@ export const RANK_LABELS: Record<Rank, string> = {
   16: '大王',
 };
 
-export const RANK_SHORT: Record<Rank, string> = {
-  2: '2',
-  3: '3',
-  4: '4',
-  5: '5',
-  6: '6',
-  7: '7',
-  8: '8',
-  9: '9',
-  10: '10',
-  11: 'J',
-  12: 'Q',
-  13: 'K',
-  14: 'A',
-  15: 'SJ',
-  16: 'BJ',
+export const SUIT_SYMBOLS: Record<Suit, string> = {
+  spade: '♠',
+  heart: '♥',
+  club: '♣',
+  diamond: '♦',
+  joker: '★',
 };
 
-export function isRedSuit(suit: Suit): boolean {
-  return suit === 'heart' || suit === 'diamond';
+export const SUIT_NAMES_ZH: Record<Suit, string> = {
+  spade: '黑桃',
+  heart: '红桃',
+  club: '梅花',
+  diamond: '方块',
+  joker: '无主',
+};
+
+export function isRedSuit(suit: Suit, rank?: Rank): boolean {
+  if (suit === 'heart' || suit === 'diamond') return true;
+  if (suit === 'joker' && rank === 16) return true;
+  return false;
 }
 
-export function cardLabel(card: Card): string {
+export function formatCardShort(card: Card): string {
   if (card.rank === 15) return '小王';
   if (card.rank === 16) return '大王';
   return `${SUIT_SYMBOLS[card.suit]}${RANK_LABELS[card.rank]}`;
 }
+
+export const cardLabel = formatCardShort;

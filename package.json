@@ -3,12 +3,6 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "imports": {
-    "#tractor-weights": {
-      "browser": "./src/engine/games/bashifen/ai/networkWeights.browser.ts",
-      "default": "./src/engine/games/bashifen/ai/networkWeights.ts"
-    }
-  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -16,8 +10,7 @@
     "deploy": "bash deploy/deploy.sh",
     "test": "vitest run",
     "test:watch": "vitest",
-    "bench:ai": "node scripts/ai/run.mjs benchmark",
-    "verify:replay": "node scripts/ai/run.mjs replay",
+    "bench:roundrobin": "node scripts/ai/roundrobin.mjs",
     "verify:browser": "node scripts/ai/verify/browser.mjs",
     "art:cutout": "uv run --python 3.12 --with 'rembg[cpu]' --with pillow --with numpy --with scipy python3 scripts/assets/build-element-pngs.py",
     "art:voices": "python3 scripts/assets/build-voices.py"

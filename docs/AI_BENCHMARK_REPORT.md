@@ -1,198 +1,200 @@
-# 愚者牌庄 · AI 策略设计说明与全维度实测报告
+# 愚者牌庄 · 全量 79 档公开开源 AI 集成与 322,680 局镜像循环赛评测报告
 
-> 本报告系统阐述《愚者牌庄 · THE FOOL'S SALON》三大双副牌玩法（**掼蛋**、**四人斗地主**、**八十分**）当前线上 AI 策略的核心算法、模块架构、规则对齐细节，以及在 **12,672 局完整 4 人换边对局 + 72 个四手明牌穷举残局** 上的全维度稠密采样实测结果。
+> 本报告系统阐述《愚者牌庄 · THE FOOL'S SALON》三大双副牌玩法（**掼蛋**、**四人两副牌斗地主**、**八十分**）全面升级后的**全量不限档公开开源 AI 体系**——彻底弃用自训练模型、旧步数参数 `N` 与上帝视角 `vision`，改为跨 GitHub 与高校博弈社区多轮深挖、审计并全量集成的 **79 档严格零偷看公开 AI**（**掼蛋 27 档** + **四人斗地主 28 档** + **八十分 24 档**，覆盖 **51 个独立开源仓库**）。全部最终排名与滑条刻度均由本机 32 核并发完成的 **322,680 局公平镜像循环赛**（掼蛋 98,280 局、四人斗地主 136,080 局、八十分 88,320 局）实测标定。
+
+![三玩法 79 档胜率滑条分布（等比例缩放到 0–1）](../benchmarks/overview-ladders.png)
 
 ---
 
-## 一、整体代码与模块架构
+## 一、架构总览与核心工程特性
 
-网站对手 AI 与玩家「出牌提示 / 亮主提示 / 扣底提示 / 进还贡提示」共用同一套求解引擎。引擎代码按「共享内核 + 玩法分层」组织：
+### 1. 代码组织与 Web Worker 隔离
+
+引擎与 UI 按「规则内核 / 轻量元数据 / Worker 推理运行时」严格解耦：
 
 ```text
 src/engine/
-├── core/                      # 牌堆洗牌(CSPRNG)、记牌与观测状态、严格视野暗牌采样
-├── ai/                        # 跨玩法共享求解内核
-│   ├── solver.ts              # 多阶段总调度：去重 → 剪枝 → 强推 → 残局极小极大 → 配对采样 → 多核归并
-│   ├── policySearch.ts        # 配对同牌面推演(CRN)、方差惩罚、长短步数交叉校验、残局实战破平局
-│   ├── observed.ts            # 公开信息反推（如剩余仅一家暗牌时自动识别完全可推导局面）
-│   ├── epistemic.ts           # 信息博弈模块（向盲队友打信号 / 对盲对手藏牌，按盲席比例加权）
-│   ├── feedForward.ts         # 轻量前馈神经网络推理器（ReLU 隐藏层，零第三方运行时依赖）
-│   └── replay.ts              # 牌谱记录结构，供结算导出与离线规则复核
+├── core/
+│   ├── types.ts          # 牌张、配置（仅含 aiTierId，彻底移除 depthN 与 vision）
+│   ├── registry.ts       # 纯规则 GamePlugin 接口与 getMoveKey
+│   ├── memory.ts         # 严格公开记牌器（不触碰任何暗牌）
+│   ├── random.ts         # CSPRNG 洗牌器
+│   └── stats.ts          # 生涯战绩统计
+├── ai/
+│   ├── botTypes.ts       # 统一 AITierMeta / GameBot 契约
+│   ├── tierMeta.ts       # 仅含 79 档轻量元数据（供主线程 UI 使用，零引擎代码拖入主包）
+│   ├── roster.ts         # 79 档 AI 统一调度与求解入口（仅在 AI Web Worker 与测试中加载）
+│   ├── modelLoader.ts    # 浏览器 fetch + Node fs 通用二进制/JSON 懒加载与去重缓存
+│   ├── wasmSimd.ts       # 506 字节内联 WebAssembly SIMD128 矩阵向量乘内核
+│   └── replay.ts         # 牌谱导出格式 table-round-v2（记录各席位 aiTierId 与提示记录）
 └── games/
-    ├── guandan/               # {types,rules,moves,plugin}.ts + ai/ (12模块) + models/ (3个JSON模型)
-    ├── doudizhu/              # {types,rules,moves,plugin}.ts + ai/ (11模块) + models/ (1个JSON模型)
-    └── bashifen/              # {types,rules,moves,plugin}.ts + ai/ (14模块) + models/ (结算模型 + 80fen 拖拉机网)
+    ├── guandan/          # {types,rules,moves,plugin}.ts + ai/{tiers,roster,bots/,third-party/}
+    ├── doudizhu/         # {types,rules,moves,plugin}.ts + ai/{tiers,roster,bots/,third-party/}
+    └── bashifen/         # {types,rules,moves,plugin}.ts + ai/{tiers,roster,bots/,third-party/}
 ```
 
-浏览器端由 [aiClient.ts](../src/workers/aiClient.ts) 与 [aiWorker.ts](../src/workers/aiWorker.ts) 组成 Web Worker 并行池（最高 6 核），按统一时间预算（上限 9.4 秒）并行采样并归并候选招法得分；八十分第三方拖拉机网络权重通过 `#tractor-weights` 子路径在后台异步懒加载，冷启动时自动回退至内置策略，不阻塞首屏。
+- **全端零后端运行与按需懒加载**：全部 79 档 AI 均在浏览器前端 [aiWorker.ts](../src/workers/aiWorker.ts)（经 [aiClient.ts](../src/workers/aiClient.ts) 持久化通信）内纯客户端执行；大厅界面零模型预下载，仅进入牌局后按所选档位按需懒加载对应量化权重并常驻 Worker 内存。
+- **Q8G64 / Per-Row INT8 量化 + WASM SIMD128**：将大型深度强化学习与序列 Transformer 模型（`wlx7/guandan-rl`、`XiyaoWang0519/Borel`、`mlyin/guandan-solver`、`JolinChenxx/tinglan-guandan`、`ayauta/offline-doudizhu`、`ChannonTian/80fen`、`cosmaticdev/Shengji-Bot`、`DragonKyro/tractor`）量化至紧凑二进制，体积压缩 **3.7×–4×**，并在大型矩阵向量乘中启用内联 [wasmSimd.ts](../src/engine/ai/wasmSimd.ts) SIMD128 加速，使全部 79 档 AI 的平均决策延迟均控制在 **≤ 41 ms/手**。
+- **100% 公平零偷看（Zero-Peeking）**：自动化单测 [ai_verification.test.ts](../src/engine/__tests__/ai_verification.test.ts) 对全部 **79 档** AI 逐一施加「其余三家暗牌全量打乱置换」对抗校验——确认在相同公开历史与随机数种子下，任意置换其余三家暗牌，全部 79 档 AI 的出牌、扣底与进还贡输出完全一致（**0/79** 泄露）。审核中发现的偷看暗牌、依赖外部闭源二进制或完全失能的仓库均直接剔除，其余有效开源引擎全部不限档位全量收录。
+- **等比例 0–1 非均匀离散胜率滑条（[AITierSlider.tsx](../src/ui/components/AITierSlider.tsx)）**：大厅各席位（东/北/西家独立选档）、牌局内实时换档以及玩家提示按钮（`T`）统一使用离散非均匀滑条。每档 AI 保留其在全量循环赛中的真实胜率 `winRate ∈ (0, 1)`，并在滑条渲染时线性等比例缩放到 `[0, 1]`：`pos = (winRate - minWinRate) / (maxWinRate - minWinRate)`，使最弱档位于 `0`、最强档位于 `1`、中间所有档位完整保留真实实力阶跃与间距，同时轨道内标出各玩法实际的 `50%` 均值基准线。
+- **完整规则与交互支持**：掼蛋全部 27 档均支持进贡与还贡决策（其中 Borel、听澜、Mlyin、Linden、wlx7、Floating 启用原生结构化还贡优化器，其余采用不拆炸弹/同花顺/对子的结构化还贡器）；斗地主全部 28 档均支持叫分阶段；八十分全部 24 档均支持亮主、扣底与甩牌/跟牌决策。
 
 ---
 
-## 二、通用 AI 求解流水线与核心机制
+## 二、评测方法与统计口径
 
-无论哪种玩法，每一次决策都在 `N`（最大前瞻座位行动步数，`1..120`）与视野模式 `vision`（`none` 仅记牌 / `teammate` 看队友 / `all` 全知）约束下，依次经过以下五级流水线：
-
-### 1. 严格信息集隔离与可推导性检测
-- 所有非全知模式仅使用**本席手牌 + 允许看到的队友牌（`teammate`）+ 全场公开信息**（已出牌历史、剩余张数、缺门/过牌记录、明示底牌、公开进贡牌）。
-- 在 [observed.ts](../src/engine/ai/observed.ts) 中自动检测 `allHandsDeducible`：一旦剩余未公开手牌只集中在单一席位（例如掼蛋已有一家走完、或三人手牌均公开/为空），记牌即可零误差还原暗牌，引擎自动升级为完全信息精确求解。
-
-### 2. 等价招法去重、残局支配剪枝与必胜强推（Runout Prover）
-- **等价去重（`equivalentAttempts`）**：在公开信息下完全等价的候选出牌只保留一个代表，把搜索算力集中到真正有区别的分支。
-- **支配剪枝（`pruneEndgame`）**：在接近结算的局面上，利用得分上界或确定性必胜/必败证明提前剪除严格劣招。
-- **必胜强推（`proveRunout`）**：一旦证明某条路线能连续领出或稳赢结算，直接锁定必胜招法，并优先选择「无需依赖队友配合、对方无还手余地」的干净强推路线，避免队友在有限视野下误判。
-
-### 3. 完全信息小残局严格 Alpha-Beta + 实战破平局
-- 在全知或可推导小残局（`smallOpenEndgame` 或玩法专属精确残局求解器 `solveKnownEndgame`）下，运行迭代加深 Alpha-Beta 极小极大搜索，严格计算至终局结算值。
-- 当多个招法在理想同盟极小极大下**得分打平**时，调用 `compareTiedEndgames`：按其余席位**真实的有限视野与人类/AI 出牌风格**进行模拟，挑出队友最不容易读错、实战兑现率最高的走法；在四人斗地主农民阵营还会额外检测「哪怕其余两家农民做最差响应，本席是否仍能单走必胜」。
-
-### 4. 中盘配对对照推演（Common Random Numbers）与长短步数校验
-- **贝叶斯暗牌似然采样（`prepareBelief`）**：当 `N >= 8` 时，对随机采样的暗牌世界按各席公开历史（过牌、留牌、垫牌、扣底）做双样本似然筛选，让更符合牌理的暗牌布局获得更高采样权重。
-- **同牌面配对差分（Paired Rollout）**：在每一轮采样面板（panel）中，固定同一副采样暗牌和同一组各席随机风格种子，让所有候选招法与基准招法（`incumbent`）同台推演并计算**相对优势差值**，配合标准误（SE）下界筛选候选，大幅压低 108 张牌隐藏信息的蒙特卡洛方差。多 Worker 汇总（`mergeSearch`）时先减去各自控制组基准再加权平均，消除不同 Worker 抽到好牌/坏牌的偏差。
-- **长短步数防过拟合（`compareHorizons`）**：在 `N > 16` 的非全知中盘，将长推演与短推演（`N=16`）在同牌面上直接对照，要求高 `N` 推翻短步数首选时必须具备跨牌面的统计复现性，防止单次长推演随机噪点误导决策。
-- **临近结算协同压力测试**：当牌桌总剩牌 `<= 10`（或斗地主进入竞速残局、八十分进入最后两墩）时，引擎在配对推演之外叠加极小极大协同防守探测（八十分末两墩甚至直接枚举全部兼容世界），兼顾中盘流畅与残局精准。
-
-### 5. 视野自适应信息博弈（[epistemic.ts](../src/engine/ai/epistemic.ts)）
-根据牌桌上「看不到本席手牌的队友比例 `blindAllies`」与「看不到本席手牌的对手比例 `blindRivals`」动态调整策略权重：
-- **对盲对手隐藏信息（`blindRivals > 0`）**：优先打出已公开的明牌（如斗地主明底牌、掼蛋公开进贡牌）以零泄露方式消耗手牌；中前期非紧急局面压低亮出炸弹、逢人配百搭牌及八十分 0 分局早毙的概率；对手为全知视野时自动关闭隐藏项。
-- **向盲队友传递清晰信号（`blindAllies > 0`）**：队友持大牌或冲刺剩牌极少时果断干净让牌，明确「你走我保」的角色分工；自由领出优先走结构清晰的牌型传递节奏；八十分领出副牌 A 与给赢墩队友喂分获得正向信号激励。
+1. **公平镜像发牌（Mirrored Pairwise Deals）**：每对 `(AI_A, AI_B)` 在完全相同的随机发牌种子上打两局并互换阵营：
+   - **掼蛋（2v2）** 与 **八十分（2v2）**：第一局 `A` 坐 `(0, 2)`、`B` 坐 `(1, 3)`，第二局 `B` 坐 `(0, 2)`、`A` 坐 `(1, 3)`，严格消除发牌手气与庄家/先手偏差；每局随机覆盖全部级牌 `2..A`（八十分含 15% 无主局）。
+   - **四人斗地主（1v3）**：第一局 `A` 任地主对抗 3 名 `B` 农民，第二局 `B` 任地主对抗 3 名 `A` 农民，完全对称抵消地主与农民先天胜率差异（并遵循当前规则：叫分定地主，**炸弹与春天不额外翻倍**）。
+2. **大样本全量两两循环赛**：
+   - **掼蛋（27 档，351 对）**：每对 **280 局**镜像（共 **98,280 局**，单 AI 参与 **7,280 局**，胜率 95% 置信区间 **±0.7%**）
+   - **四人斗地主（28 档，378 对）**：每对 **360 局**镜像（共 **136,080 局**，单 AI 参与 **9,720 局**，胜率 95% 置信区间 **±0.6%**）
+   - **八十分（24 档，276 对）**：每对 **320 局**镜像（共 **88,320 局**，单 AI 参与 **7,360 局**，胜率 95% 置信区间 **±0.7%**）
+   - 统一以 **Bradley-Terry 极大似然 Elo（均值锚定 1500）** 与全档位实测胜率严格从弱到强排序。
 
 ---
 
-## 三、三大玩法专属策略设计
+## 三、掼蛋（Guandan · 2v2 双副牌）— 27 档 · 98,280 局实测
 
-### 1. 掼蛋（Guandan · 2v2 双副牌）
-- **核心目标对齐**：严格对齐官方 2v2 计分与升级目标——首要争取己方拿**头游**，次要协助对家尽量靠前（双下 +3 级 > 一三游 +2 级 > 一四游 +1 级）；打 A 时在 [settlementValue.ts](../src/engine/games/guandan/ai/settlementValue.ts) 中显式计入「双下/一三游直接过 A 整场夺冠」以及「打 A 不过累积 3 次重置回 2」的规则权重。
-- **三套轻量神经网络**（位于 `src/engine/games/guandan/models/`，共 ~72 KB）：
-  - [action-model.json](../src/engine/games/guandan/models/action-model.json)（由开源 DanZero 教师轨迹拟合的动作偏好网络，[expertPolicy.ts](../src/engine/games/guandan/ai/expertPolicy.ts)）
-  - [endgame-model.json](../src/engine/games/guandan/models/endgame-model.json)（残局手牌态势评估网络，[endgameValue.ts](../src/engine/games/guandan/ai/endgameValue.ts)）
-  - [partner-race-model.json](../src/engine/games/guandan/models/partner-race-model.json)（双人竞速与配合价值网络，[value.ts](../src/engine/games/guandan/ai/value.ts)）
-- **关键战术模块**：
-  - [handPlan.ts](../src/engine/games/guandan/ai/handPlan.ts)：整手最小轮次拆牌规划，保护红桃级牌（逢人配）留作补同花顺/钢板/炸弹，避免无意义拆对或高点带牌。
-  - [belief.ts](../src/engine/games/guandan/ai/belief.ts) & [retainedRank.ts](../src/engine/games/guandan/ai/retainedRank.ts) & [tributeMemory.ts](../src/engine/games/guandan/ai/tributeMemory.ts)：结合公开进贡/私密还贡记忆、过牌记录与历史出牌，推断对手与队友留牌结构。
-  - [partnerFinish.ts](../src/engine/games/guandan/ai/partnerFinish.ts) & [partnerRace.ts](../src/engine/games/guandan/ai/partnerRace.ts) & [runout.ts](../src/engine/games/guandan/ai/runout.ts)：识别送对家走、接风领出时机及对手一手走完时的炸弹拦截。
+> 数据源：[guandan-roundrobin.json](../benchmarks/guandan-roundrobin.json) · 覆盖 18 个开源项目 · 跨越 **722 Elo**（`1097 → 1819`，胜率 `11.65% → 82.80%`）。
 
-### 2. 四人斗地主（Dou Dizhu · 1v3 双副牌）
-- **纯粹胜负目标**：按当前规则，叫分仅决定地主归属，**炸弹与春天不额外翻倍**，AI 严格以「阵营胜率」为唯一优化目标（地主争取连续控场出完，三农民只要任一人走完即全员获胜）。
-- **核心战术与残局模块**：
-  - [auction.ts](../src/engine/games/doudizhu/ai/auction.ts)：叫地主阶段在同牌面采样底牌与后续拍卖路径，对比叫 0/1/2/3 分的真实期望胜率。
-  - [plan.ts](../src/engine/games/doudizhu/ai/plan.ts) & [tablePolicy.ts](../src/engine/games/doudizhu/ai/tablePolicy.ts) & [remainingHand.ts](../src/engine/games/doudizhu/ai/remainingHand.ts)：地主控权与出牌轮次规划、农民顶牌/让牌分工与炸弹留手拦最后一手。
-  - [belief.ts](../src/engine/games/doudizhu/ai/belief.ts) & [straightSignal.ts](../src/engine/games/doudizhu/ai/straightSignal.ts)：根据顺子、连对、过牌推断其余席位手牌分布。
-  - [runout.ts](../src/engine/games/doudizhu/ai/runout.ts) & [openEndgame.ts](../src/engine/games/doudizhu/ai/openEndgame.ts) & [hiddenEndgame.ts](../src/engine/games/doudizhu/ai/hiddenEndgame.ts)：明牌与暗牌残局求解，叠加 [short-table-model.json](../src/engine/games/doudizhu/models/short-table-model.json) 短局神经网络评估残局胜势。
+![掼蛋 27×27 两两循环赛矩阵与实力阶梯](../benchmarks/guandan-roundrobin.png)
 
-### 3. 八十分 / 升级（Bashifen · 2v2 双副牌）
-- **核心目标对齐**：庄家方力争把闲家压在 80 分以下保庄升级（打 A 保庄即整场夺冠），闲家方力争拿满 80 分翻庄或通过最后一墩大牌抠底（单张 ×2、对子 ×4、拖拉机 ×8+）一举逆转。
-- **神经网与规则求解融合**：
-  - 接入开源 [80fen](https://github.com/ChannonTian/80fen)（Apache 2.0 协议）拖拉机深度网络（[tractor-model.json](../src/engine/games/bashifen/models/third-party/tractor-model.json)，[networkPolicy.ts](../src/engine/games/bashifen/ai/networkPolicy.ts)）作为中盘强动作建议源，并与轻量结算模型 [settlement-model.json](../src/engine/games/bashifen/models/settlement-model.json) 融合。
-  - [bury.ts](../src/engine/games/bashifen/ai/bury.ts)：庄家扣底优化（藏分、造绝门、控底牌风险）与闲家暗底概率推理；摸牌阶段支持「亮主提示」。
-  - [discardSignal.ts](../src/engine/games/bashifen/ai/discardSignal.ts) & [overruff.ts](../src/engine/games/bashifen/ai/overruff.ts) & [forcedThrow.ts](../src/engine/games/bashifen/ai/forcedThrow.ts)：垫牌信号、双家绝门防超毙计算与甩牌失败风险规避。
-  - [scoreBounds.ts](../src/engine/games/bashifen/ai/scoreBounds.ts) & [lastWorlds.ts](../src/engine/games/bashifen/ai/lastWorlds.ts) & [lastSeat.ts](../src/engine/games/bashifen/ai/lastSeat.ts) & [openEndgame.ts](../src/engine/games/bashifen/ai/openEndgame.ts)：剩余分数与抠底倍数上界剪枝、末两墩全兼容世界枚举与精确末家结算。
+| 档位 | 名称（ID） | 开源仓库 | 协议 | 核心算法 | 权重体积 | 全量胜率 | Bradley-Terry Elo | 场均级差 | 均耗时 (ms/手) |
+| :-: | :--- | :--- | :-: | :--- | --: | --: | --: | --: | --: |
+| **T1** | Mereith 控对 (`gd-mereith-control`) | `Mereithhh/guandan-lab` | MIT | 对子控场人格 + 对手威胁升级压牌启发式 | 0 KB | **11.65%** | 1097 | -2.27 | 0.01 |
+| **T2** | Mereith 节奏 (`gd-mereith-tempo`) | `Mereithhh/guandan-lab` | MIT | 快速清手人格 + 搭档让牌 + 炸弹保护启发式 | 0 KB | **17.68%** | 1186 | -1.76 | 0.01 |
+| **T3** | Linden 休闲 (`gd-linden-normal`) | `LindenWang1/guandan` | MIT | 轻量单步牌型启发基线 | 0 KB | **19.84%** | 1213 | -1.63 | 0.12 |
+| **T4** | CKF 六因子 (`gd-ckf-advisor`) | `ckfhwph4pw-art/guandan-assistant` | MIT | v2.2 六因子线性评估器（控牌/节奏/风险/残局/配合/压制） | 0 KB | **22.38%** | 1243 | -1.44 | 0.04 |
+| **T5** | Mimaima 记牌 (`gd-mimaima-expert`) | `mimaima699-ux/Guandan-Poker-Platform` | MIT | 记牌估算 + 最少手数启发 + 蒙特卡洛残局推演 | 0 KB | **24.22%** | 1264 | -1.34 | 0.91 |
+| **T6** | ZGDG 策略 (`gd-zgdg-policy`) | `zgdg/guandan-single` | MIT | 估计手数规划 + 炸弹逢人配留存 + 队友协同 | 0 KB | **32.93%** | 1352 | -0.84 | 0.15 |
+| **T7** | ZGDG 信念推演 (`gd-zgdg-pimc`) | `zgdg/guandan-single` | MIT | 手数策略 + 4 粒子 8-ply PIMC 过牌复核推演 | 0 KB | **33.48%** | 1357 | -0.99 | 3.21 |
+| **T8** | Linden 护型 (`gd-linden-hard`) | `LindenWang1/guandan` | MIT | 牌型完整度惩罚 + 炸弹保护启发式 | 0 KB | **37.88%** | 1398 | -0.61 | 0.12 |
+| **T9** | Xushuo 混合 (`gd-xushuo-hybrid`) | `xushuodawawang/guandan-ai-lab` | MIT | 团队结构成本策略 + 有界确定化残局极小极大搜索 | 0 KB | **40.73%** | 1423 | -0.68 | 0.11 |
+| **T10** | DeskPark 规划 (`gd-deskpark`) | `solitern/DeskPark` | MIT | 1-ply 最少手数前瞻 + 队友接风让牌 + 炸弹留控 | 0 KB | **40.95%** | 1425 | -0.54 | 1.01 |
+| **T11** | Linden DMC 网络 (`gd-linden-dmc`) | `LindenWang1/guandan` | MIT | 自对弈 Deep Monte-Carlo MLP (`517→256→128→64→1`) | 909 KB | **42.95%** | 1442 | -0.34 | 0.87 |
+| **T12** | ShefWang 拆牌 (`gd-shefwang-v1`) | `shef-wang/guandan-arena` | MIT | 2 层最少手数拆牌 DFS + 局势紧迫度评分 | 0 KB | **44.84%** | 1459 | -0.34 | 13.97 |
+| **T13** | Xingdream 竞赛 (`gd-xingdream-comp`) | `xingdream/guandan` | Public | 2020 全国计博赛八强 4×16 矩阵拆牌与炸弹经济引擎 | 0 KB | **48.48%** | 1490 | -0.11 | 0.08 |
+| **T14** | Floating 路径 (`gd-floating-master`) | `floating-life/new-guandan` | MIT | 2 步手牌路线规划 + 未见牌被压概率 + 下家威胁拦截 | 0 KB | **49.16%** | 1496 | -0.28 | 0.14 |
+| **T15** | DanKS 牌力分层 (`gd-danks-v1`) | `Lloomverse/DanKS-Train` | MIT | DanKS v1 资产分层拆牌 + 单张尾债 + 逃牌风险评估 | 0 KB | **51.36%** | 1514 | +0.14 | 0.04 |
+| **T16** | DanZero 网络 (`gd-danzero`) | `Choysang/rlcard-guandan` | MIT | AAAI 2023 Deep Monte-Carlo Q-Network (`512×5`, INT8) | 1.84 MB | **54.60%** | 1542 | +0.27 | 5.16 |
+| **T17** | Linden 精准拆牌 (`gd-linden-expert`) | `LindenWang1/guandan` | MIT | 精确最少手数 DFS 规划 + 未见控制牌追踪 | 0 KB | **55.63%** | 1551 | +0.32 | 0.76 |
+| **T18** | ItsVicOC 置信推演 (`gd-itsvicoc-dai`) | `itsVicOC/guandan` | Public | DaiChangsheng 拆牌规划 + 成对世界 1.64-SE 置信门控 CRN | 0 KB | **55.70%** | 1552 | +0.31 | 5.55 |
+| **T19** | 听澜 教练版 (`gd-tinglan-coach`) | `JolinChenxx/tinglan-guandan` | Public | 位压缩全局精确拆牌 + 必胜链求解 + 进还贡优化器 | 0 KB | **65.66%** | 1639 | +1.03 | 20.27 |
+| **T20** | 听澜 GDNet 神经 (`gd-tinglan-nn`) | `JolinChenxx/tinglan-guandan` | Public | GDNet INT8+F16 策略/价值/信念三头网络 + 必胜链 | 577 KB | **70.23%** | 1682 | +1.16 | 2.21 |
+| **T21** | 听澜 GDHyper (`gd-tinglan-hyper`) | `JolinChenxx/tinglan-guandan` | Public | GDNet + 确定性 CRN 世界搜索 + 残局 Alpha-Beta | 577 KB | **71.51%** | 1695 | +1.25 | 38.74 |
+| **T22** | Linden 调参规划 (`gd-linden-tuned`) | `LindenWang1/guandan-model` | MIT | 65 维自对弈优化权重手牌规划器 + 控制牌记牌 | 49 KB | **71.55%** | 1695 | +1.22 | 1.21 |
+| **T23** | Mlyin DanZero-v6 (`gd-mlyin-v6-strong`) | `mlyin/guandan-solver` | MIT | DanZero-v6 三层 Q 网 (`567→512×3→1`, Q8G64) + 成本求解 | 1.17 MB | **71.87%** | 1698 | +1.07 | 14.72 |
+| **T24** | Mlyin 大师求解 (`gd-mlyin-v6-master`) | `mlyin/guandan-solver` | MIT | DanZero-v6 神经策略 + 蒙特卡洛信念推演 + 战术收官 | 1.17 MB | **73.13%** | 1711 | +1.11 | 19.47 |
+| **T25** | Linden 神经精排 (`gd-linden-refined`) | `LindenWang1/guandan` | MIT | 自对弈调参规划器 + `64→16→1` 残差神经精排 | 49 KB | **78.41%** | 1767 | +1.66 | 1.51 |
+| **T26** | **Borel-2 Transformer** (`gd-borel-sketch`) | `XiyaoWang0519/Borel` | MIT | 644 万参数历史 Transformer + 私有交叉解码 (Q8G64+SIMD) | 6.46 MB | **80.40%** | 1790 | +1.77 | 14.66 |
+| **T27** | **wlx7-RL 深度强化** (`gd-wlx7-rl`) | `wlx7/guandan-rl` | MIT | LSTM(384) 历史记忆 + 768 状态塔 + 5 层 Q 头 (Q8G64+SIMD) | 5.40 MB | **82.80%** | **1819** | **+1.89** | 16.67 |
 
----
-
-## 四、测评方法与实验配置
-
-为避免“自己打自己”的过拟合偏差，本次测评采用**外部开源强引擎混合赛场 + 同牌单席换边 + 穷举残局真值校验**三重验证体系：
-
-1. **稠密深度与全视野全矩阵**：
-   - **推演步数 `N`（11 档稠密采样）**：`1, 2, 4, 8, 16, 32, 48, 64, 80, 96, 120`
-   - **信息视野（3 档全覆盖）**：`none`（仅记牌）、`teammate`（队友可见）、`all`（全知视角）
-   - **整局样本量**：每种玩法固定 64 副随机发牌，同牌正反换边各打 1 局 = **每格 128 局**，三大玩法合计 **`3 × 3 × 11 × 128 = 12,672` 局完整 4 人对局**。
-2. **单席替换与外部强对手构成**：
-   - 每局只将受测 AI 放入单个席位（`focal`），其余三席严格仅凭自身手牌与公开信息行动，检验真实牌桌环境下的单席贡献。
-   - 64 副牌按 50% / 25% / 25% 分配三类主对手席：
-     - **50% 外部开源强引擎**（32 副 / 64 局每格）：
-       - 掼蛋：[DanLM / `1st-lalala`](https://github.com/dashidhy/DanLM)
-       - 四人斗地主：[WangAnXin / `Shanghai` Java 四人斗地主引擎](https://github.com/WangAnXin/poker)
-       - 八十分：[ChannonTian / `80fen` 神经网络引擎](https://github.com/ChannonTian/80fen)
-     - **25% 内置标准牌桌（`table`）**（16 副 / 32 局每格）
-     - **25% 内置激进牌桌（`aggressive`）**（16 副 / 32 局每格）
-   - 离线压测采用严格固定的单步工作预算上限（`min(125, (48 + 8 * N) * 0.16)` ms）与确定性工作量钩子，每一步出牌与最终结算均实时经过独立验证器 [replay.ts](../scripts/ai/verify/replay.ts) 核验，**零非法出牌、零死循环、零结算误差**。
-3. **四手明牌穷举残局真值验证**：
-   - 每种玩法独立抽取 24 个存在严格优劣之分的残局（总计 72 局），先按真实四手牌穷举至终局算出理论最优解，再逐一实测 **`N = 1..120` 全部 120 档 × 3 档视野** 的首选命中率（共 `72 × 360 = 25,920` 次残局决策）。
-4. **实机并发与复现**：
-   - 本机 **30/32 CPU 核**动态任务窃取满载并行，全部 **12,672 局整局 + 72 残局穷举总耗时仅 223 秒**（掼蛋 66s、斗地主 53s、八十分 104s）。原始数据保存于 [guandan.json](../benchmarks/guandan.json)、[doudizhu.json](../benchmarks/doudizhu.json)、[bashifen.json](../benchmarks/bashifen.json)。
+**核心观察**：
+- **家族内部 100% 严格单调**：每一个多档位开源家族的实测排序都与其算法复杂度完美吻合——`Linden Normal (1213) < Hard (1398) < DMC (1442) < Expert (1551) < Tuned (1695) < Refined (1767)`；`听澜 Coach (1639) < GDNet (1682) < GDHyper (1695)`；`Mlyin Strong (1698) < Master (1711)`；`ZGDG Policy (1352) < PIMC (1357)`。
+- **顶级序列神经网络双雄领跑**：`T27 wlx7-RL` 对新晋 644 万参数序列 Transformer 巨擘 `T26 Borel-2` 取得 **56.07% – 43.93%** 胜率，对 `T25 Linden Refined` 达 **60.71%**，对 `T1` 高达 **99.29%**；而 `Borel-2` 对 `Linden Refined` 也稳定拿到 **56.43% – 43.57%**（+23 Elo），双双站上 1790+ Elo 殿堂。
 
 ---
 
-## 五、全维度实测图表与详细数据
+## 四、四人两副牌斗地主（Dou Dizhu · 1v3 双副牌）— 28 档 · 136,080 局实测
 
-### 1. 总览曲线：整局阵营胜率（11 档稠密 `N`）与残局穷举命中率（`N = 1..120`）
+> 数据源：[doudizhu-roundrobin.json](../benchmarks/doudizhu-roundrobin.json) · 覆盖 22 个独立开源仓库 · 跨越 **410 Elo**（`1252 → 1662`，胜率 `19.78% → 71.06%`），较原版天花板（`RHCP`）再拔高 **+59 Elo**，并首次引入浏览器端可运行的深度注意力+GRU 神经网络模型 `Ayauta PureNN-v5`。
 
-![三种玩法在 11 档稠密推演步数与三档信息视野下的整局胜率曲线与残局穷举命中率](../benchmarks/strength.png)
+![四人斗地主 28×28 两两循环赛矩阵与实力阶梯](../benchmarks/doudizhu-roundrobin.png)
 
-### 2. 分对手拆解（外部强引擎 vs 内置牌桌）与单步决策耗时分布
+| 档位 | 名称（ID） | 开源仓库 | 协议 | 核心算法 | 权重体积 | 全量胜率 | Bradley-Terry Elo | 场均净胜 | 均耗时 (ms/手) |
+| :-: | :--- | :--- | :-: | :--- | --: | --: | --: | --: | --: |
+| **T1** | Shuyao 贪心 (`ddz-shuyaogao-greedy`) | `ShuyaoGao/four-player-doudizhu-rl` | MIT | 原生四人最长先出 + 最小压牌贪心基线 | 0 KB | **19.78%** | 1252 | -0.60 | 0.00 |
+| **T2** | iWoz 残局求解 (`ddz-iwoz-endgame`) | `iWoz/doudizhu_solver` | MIT | 公平 PIMC 采样上的记忆化 AND-OR 残局求解器 | 0 KB | **22.70%** | 1282 | -0.55 | 1.89 |
+| **T3** | Chchiu 超几何 (`ddz-chchiu-hl`) | `chchiuleroy/doudizhu-hl` | MIT | HL-v3 启发式 + 残局超几何安全领出概率估计 | 0 KB | **29.27%** | 1343 | -0.41 | 0.01 |
+| **T4** | Changjiuxiong 专家 (`ddz-changjiuxiong`) | `changjiuxiong/ddz` | Apache-2.0 | 结构化顺子/连对拆牌 + 记牌压制专家规则 | 0 KB | **32.65%** | 1371 | -0.35 | 0.03 |
+| **T5** | Juyou 护牌 (`ddz-juyou`) | `fornow330/juyou-qipai` | ISC | 原生四人拆牌惩罚 + 防溢压 + 五张炸弹留控 | 0 KB | **34.50%** | 1386 | -0.31 | 0.01 |
+| **T6** | QQ456 MCTS+AB (`ddz-qq456-mcts`) | `qq456cvb/doudizhu-baseline` | Public | AIIDE-2020 确定化 UCB1 MCTS + 置换表残局 AB | 0 KB | **38.40%** | 1416 | -0.23 | 31.72 |
+| **T7** | TianyiQ 牌构评估 (`ddz-tianyiq-eval`) | `TianyiQ/Doudizhu-MCTS` | Public | Botzone 矩形前缀和牌型结构 + 指数权值评估器 | 0 KB | **41.72%** | 1441 | -0.17 | 0.08 |
+| **T8** | DouApex 必胜锁 (`ddz-douapex-lock`) | `arctanw666-ops/Botzone-FightTheLandlord2-DouApex` | Public | 零误报必胜锁求解器 + Pareto-DP + 置换表 AB | 0 KB | **46.20%** | 1474 | -0.08 | 5.69 |
+| **T9** | TianyiQ 确定化树 (`ddz-tianyiq-mcts`) | `TianyiQ/Doudizhu-MCTS` | Public | Botzone 非 RL 第一名启发先验确定化 UCT-MCTS | 0 KB | **46.51%** | 1476 | -0.07 | 13.41 |
+| **T10** | DeskPark 拆手 (`ddz-deskpark`) | `solitern/DeskPark` | MIT | 1-ply 拆手数前瞻 + 队友送牌 + 敌方报单拦截 | 0 KB | **49.05%** | 1495 | -0.02 | 0.14 |
+| **T11** | Charta 强攻 (`ddz-charta-aggressive`) | `Chashao-mao/charta-landlords` | MIT | 原生四人激进拦截 + 深度最少手数先手搜索 | 0 KB | **49.28%** | 1497 | -0.01 | 0.07 |
+| **T12** | JustaCai 动规 (`ddz-justacai`) | `justa-cai/doudizhu` | MIT | 记忆化最少手数 DP + 未见绝大牌加成 + 农民配合 | 0 KB | **49.72%** | 1500 | -0.01 | 0.20 |
+| **T13** | Charta 推演 (`ddz-charta-search`) | `Chashao-mao/charta-landlords` | MIT | 原生四人 10-世界 PIMC + Alpha-Beta 残局求解 | 0 KB | **49.73%** | 1500 | -0.01 | 10.57 |
+| **T14** | Charta 均衡 (`ddz-charta-balanced`) | `Chashao-mao/charta-landlords` | MIT | 原生四人均衡最少手数 DP + 协作跟牌策略 | 0 KB | **50.12%** | 1503 | +0.00 | 0.06 |
+| **T15** | Charta 稳控 (`ddz-charta-conservative`) | `Chashao-mao/charta-landlords` | MIT | 原生四人稳健控炸 + 深度拆手 + 让牌协作策略 | 0 KB | **50.20%** | 1503 | +0.00 | 0.05 |
+| **T16** | 云城 拆牌动规 (`ddz-yuncheng-dp`) | `ZhouWeikuan/DouDiZhu` | Apache-2.0 | 经典 YunChengAI 精确拆牌权值/手数 DP | 0 KB | **51.48%** | 1512 | +0.03 | 0.71 |
+| **T17** | BigerNerd 专家 (`ddz-bigernerd`) | `bigerbigernerd/chinese-table-games` | MIT | 最少手数拆解 + 农民上家守门/下家跑牌分工战术 | 0 KB | **51.49%** | 1512 | +0.03 | 0.12 |
+| **T18** | CardRoom 强手 (`ddz-cardroom-hard`) | `TypeThe0ry/CardRoomPro` | MIT | 最少手数 + 未见牌权成本 + 残手强度综合评估 | 0 KB | **54.15%** | 1532 | +0.08 | 0.22 |
+| **T19** | BaChong 规划 (`ddz-bachong-go`) | `BaChongYingovo/doudizhu-assistant` | MIT | 最少手数 planCount DP + 未见牌控制 + 门位战术 | 0 KB | **56.11%** | 1546 | +0.12 | 0.08 |
+| **T20** | 北大八强 规则 (`ddz-amimibear-pku`) | `amimibear/FightTheLandlord` | Public | 第十届北大 AI 竞赛八强多阶段手牌评估与控炸 | 0 KB | **56.24%** | 1547 | +0.13 | 0.04 |
+| **T21** | KUI 帕累托动规 (`ddz-kui-dp`) | `KUI123555/doudizhu` | Public | Pareto 前沿记忆化带翼平衡 DP + 公开顶牌必胜线 | 0 KB | **60.27%** | 1577 | +0.20 | 0.37 |
+| **T22** | GeorgeMLP 推演 (`ddz-georgemlp-mcts`) | `GeorgeMLP/fighting-the-landlord-bot` | MIT | 公平底牌锁定确定化 UCB1 MCTS 树搜索 | 0 KB | **62.86%** | 1596 | +0.26 | 8.66 |
+| **T23** | BaChong PIMC (`ddz-bachong-pimc`) | `BaChongYingovo/doudizhu-assistant` | MIT | planCount DP + 二项标准误门控同随机源 PIMC | 0 KB | **63.22%** | 1599 | +0.26 | 26.43 |
+| **T24** | FIEND 原生四人 (`ddz-fiend-4p`) | `klaviernox/fiend` | MIT | 原生四人双副牌连续手数估计器 + 1v3 农民协同 | 0 KB | **63.46%** | 1601 | +0.27 | 0.01 |
+| **T25** | RHCP 递归拆牌 (`ddz-tansongchen-rhcp`) | `tansongchen/awesome-landlord-bot` | MIT | Botzone 经典递归手牌划分 (RHCP) + 分阶段攻防 | 0 KB | **63.80%** | 1603 | +0.28 | 0.03 |
+| **T26** | **Ataraxos PCFR+** (`ddz-ataraxos-pcfr`) | `AtaraxosAI/doudizhu` | MIT | KL 锚定 2-ply 采样子博弈 PCFR+ 遗憾最小化搜索 | 0 KB | **66.51%** | 1625 | +0.33 | 15.94 |
+| **T27** | **Ayauta 深度神经** (`ddz-ayauta-neural`) | `ayauta/offline-doudizhu` | MIT | PureNN-DDZ v5 INT8（ResConv1D + 注意力 + GRU + 双线性 Q 网） | 1.84 MB | **69.52%** | 1649 | +0.39 | 7.50 |
+| **T28** | **KUI 帕累托推演** (`ddz-kui-search`) | `KUI123555/doudizhu` | Public | Pareto 前沿 DP + 同随机源底牌锁定蒙特卡洛终局推演 | 0 KB | **71.06%** | **1662** | **+0.42** | 40.58 |
 
-![仅记牌视角下对抗外部开源强引擎与内置牌桌的胜率拆解，以及各档 N 的单局最慢单步耗时中位数与 P95](../benchmarks/breakdown.png)
-
----
-
-### 3. 掼蛋（Guandan）详细实测数据（每格 128 局，其中 `lalala` 64 局）
-
-| 视野 / 对手 | N=1 | N=2 | N=4 | N=8 | N=16 | N=32 | N=48 | N=64 | N=80 | N=96 | N=120 | N=1→120 变化 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **综合 · 仅记牌 (`none`)** | 73.4% | 75.8% | 77.3% | 78.1% | **80.5%** | 79.7% | 78.1% | 79.7% | 78.9% | 78.1% | **78.9%** | **+5.5%** |
-| **综合 · 队友可见 (`teammate`)** | 71.9% | 75.0% | 80.5% | 78.9% | **81.2%** | 76.6% | 80.5% | 76.6% | 75.8% | 79.7% | **79.7%** | **+7.8%** |
-| **综合 · 全知 (`all`)** | 75.0% | 74.2% | 82.0% | 78.1% | 81.2% | 78.1% | 76.6% | 76.6% | 75.0% | 82.0% | **85.9%** | **+10.9%** |
-| 仅对外部 `lalala` (`none`) | 59.4% | 64.1% | 68.8% | 70.3% | **70.3%** | 67.2% | 67.2% | 65.6% | 64.1% | 65.6% | 64.1% | +4.7% |
-| 仅对外部 `lalala` (`all`) | 56.2% | 62.5% | 68.8% | 68.8% | 71.9% | 64.1% | 65.6% | 64.1% | 67.2% | 75.0% | **76.6%** | **+20.4%** |
-| 残局命中率 (`none` / `teammate` / `all`) | 87.5 / 87.5 / 87.5% | 87.5 / 87.5 / 95.8% | 91.7 / 95.8 / **100%** | 91.7 / 95.8 / **100%** | 91.7 / 95.8 / **100%** | 91.7 / 95.8 / **100%** | 91.7 / 95.8 / **100%** | 91.7 / 95.8 / **100%** | 91.7 / 95.8 / **100%** | 91.7 / 95.8 / **100%** | **91.7 / 95.8 / 100%** | +4.2 / +8.3 / +12.5% |
-| 单局最慢单步耗时 中位/P95 (`none`) | 25 / 128 ms | 25 / 67 ms | 18 / 39 ms | 37 / 72 ms | 61 / 121 ms | 76 / 144 ms | 80 / 152 ms | 92 / 177 ms | 100 / 174 ms | 117 / 181 ms | 110 / 193 ms | — |
-
-### 4. 四人斗地主（Dou Dizhu）详细实测数据（每格 128 局，其中 `Shanghai` 64 局）
-
-| 视野 / 对手 | N=1 | N=2 | N=4 | N=8 | N=16 | N=32 | N=48 | N=64 | N=80 | N=96 | N=120 | N=1→120 变化 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **综合 · 仅记牌 (`none`)** | 80.5% | 80.5% | 81.2% | 82.0% | 81.2% | 80.5% | 85.2% | 81.2% | 85.9% | 86.7% | **87.5%** | **+7.0%** |
-| **综合 · 队友可见 (`teammate`)** | 82.8% | 80.5% | 80.5% | 82.0% | 79.7% | 81.2% | **87.5%** | 85.9% | 84.4% | 85.9% | **87.5%** | **+4.7%** |
-| **综合 · 全知 (`all`)** | 83.6% | 80.5% | 79.7% | 78.9% | 77.3% | 77.3% | 82.8% | **87.5%** | 83.6% | 85.2% | **85.9%** | **+2.3%** |
-| 仅对外部 `Shanghai` (`none`) | 73.4% | 73.4% | 71.9% | 73.4% | 73.4% | 73.4% | **81.2%** | 78.1% | **81.2%** | **81.2%** | **81.2%** | **+7.8%** |
-| 仅对外部 `Shanghai` (`all`) | 75.0% | 68.8% | 68.8% | 68.8% | 67.2% | 70.3% | 73.4% | **81.2%** | 75.0% | 78.1% | 78.1% | +3.1% |
-| 残局命中率 (`none` / `teammate` / `all`) | 95.8 / 95.8 / **100%** | 95.8 / 95.8 / **100%** | **100 / 100 / 100%** | **100 / 100 / 100%** | **100 / 100 / 100%** | **100 / 100 / 100%** | **100 / 100 / 100%** | **100 / 100 / 100%** | **100 / 100 / 100%** | **100 / 100 / 100%** | **100 / 100 / 100%** | +4.2 / +4.2 / 0% |
-| 单局最慢单步耗时 中位/P95 (`none`) | 26 / 61 ms | 20 / 38 ms | 15 / 35 ms | 25 / 51 ms | 46 / 97 ms | 65 / 181 ms | 81 / 154 ms | 95 / 208 ms | 107 / 195 ms | 118 / 210 ms | 118 / 186 ms | — |
-
-### 5. 八十分（Bashifen）详细实测数据（每格 128 局，其中 `80fen` 64 局）
-
-| 视野 / 对手 | N=1 | N=2 | N=4 | N=8 | N=16 | N=32 | N=48 | N=64 | N=80 | N=96 | N=120 | N=1→120 变化 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **综合 · 仅记牌 (`none`)** | 55.5% | 57.8% | 55.5% | 56.2% | 57.8% | 58.6% | 57.8% | 56.2% | 57.8% | 58.6% | **59.4%** | **+3.9%** |
-| **综合 · 队友可见 (`teammate`)** | 56.2% | 60.2% | 57.8% | 57.0% | 57.8% | **60.9%** | 60.2% | 59.4% | 59.4% | 57.8% | 57.8% | +1.6% |
-| **综合 · 全知 (`all`)** | 56.2% | 61.7% | 58.6% | 55.5% | 63.3% | 61.7% | 62.5% | 63.3% | 60.9% | **64.8%** | **64.8%** | **+8.6%** |
-| 仅对外部 `80fen` (`none`) | 43.8% | 46.9% | 42.2% | 43.8% | 46.9% | 45.3% | 48.4% | 46.9% | 50.0% | **51.6%** | **51.6%** | **+7.8%** |
-| 仅对外部 `80fen` (`all`) | 45.3% | 50.0% | 45.3% | 45.3% | 54.7% | 54.7% | 57.8% | **62.5%** | 54.7% | 60.9% | **60.9%** | **+15.6%** |
-| 残局命中率 (`none` / `teammate` / `all`) | 70.8 / 66.7 / 95.8% | 70.8 / 70.8 / **100%** | 70.8 / 70.8 / **100%** | 75.0 / 87.5 / **100%** | 75.0 / **91.7** / **100%** | **79.2** / 87.5 / **100%** | 79.2 / 87.5 / **100%** | 79.2 / 87.5 / **100%** | 79.2 / 87.5 / **100%** | 79.2 / 87.5 / **100%** | **79.2 / 87.5 / 100%** | +8.4 / +20.8 / +4.2% |
-| 单局最慢单步耗时 中位/P95 (`none`) | 88 / 172 ms | 30 / 48 ms | 25 / 40 ms | 59 / 170 ms | 63 / 171 ms | 76 / 181 ms | 89 / 205 ms | 105 / 216 ms | 116 / 229 ms | 119 / 246 ms | 114 / 241 ms | — |
+**核心观察**：
+- **老冠军被三位新一代强者全面超越**：此前领跑的 `Botzone RHCP`（1603 Elo）在本轮深挖后退居第 4 梯队——新晋三强 **`T28 KUI Pareto-PIMC`**（对 RHCP **61.11% – 38.89%**）、**`T27 Ayauta PureNN-v5`**（对 RHCP **56.11% – 43.89%**，对 KUI 直接交锋甚至以 **51.11% – 48.89%** 小胜，且仅耗时 **7.50 ms/手**）与 **`T26 Ataraxos PCFR+`**（对 RHCP **60.56% – 39.44%**）将四人两副牌斗地主天花板直接拉高 **+59 Elo**，最强档全量胜率突破 **71.06%**（对 T1 达 **95.83%**）。
+- **原生四人微秒级黑马**：`T24 FIEND 4p` 仅耗时 **0.01 ms/手** 即拿下 **63.46%（1601 Elo）**，几乎追平 `Botzone RHCP`。
 
 ---
 
-## 六、关键结论与实战参数建议
+## 五、八十分（Bashifen / 拖拉机 · 2v2 双副牌）— 24 档 · 88,320 局实测
 
-1. **大 `N` 相对 `N=1` 在三大玩法上全部取得明确正收益**：
-   - 仅记牌视角从 `N=1` 提升至 `N=120`：掼蛋 `73.4% → 78.9%`（`N=16` 达 `80.5%`）、四人斗地主 `80.5% → 87.5%`（对 `Shanghai` 引擎从 `73.4%` 拉升至 `81.2%`）、八十分 `55.5% → 59.4%`（对神经网络强敌 `80fen` 从 `43.8%` 逆转反超至 `51.6%`）。
-   - 全知视角残局在三大玩法均从 `N=2..4` 起即达到 **100.0%** 理论最优命中率；仅记牌残局命中率同样随 `N` 单调攀升并稳定在 **91.7%（掼蛋）/ 100.0%（斗地主）/ 79.2%（八十分）**。
-2. **中段档位存在统计波动与特定视野现象（诚实记录）**：
-   - 每格 128 局的二项分布标准误约 `±3.0%–4.4%`，因此稠密曲线在中段（如掼蛋 `N=16..96`、八十分 `N=32..80`）呈现正常的平台期微幅起伏。
-   - **四人斗地主全知视角（`all`）在中盘 `N=8..32` 略低于仅记牌（`77.3%` vs `81.2%`）**：根源在于本测评采用单席替换，当全知席位是农民之一时，另外两名农民处于有限视野且行为不可控，过度乐观的理想同盟推演反而容易走出队友读不懂的配合线；到 `N=64..120` 启用长短步数校验和残局单走证明后，胜率重新回升至 `85.9%–87.5%`。
-3. **响应速度与推荐配置**：
-   - 全线档位在离线单线程下中位最慢单步耗时均控制在 **15–120 ms**（浏览器端启用多 Worker 并发后响应更快）。
-   - **日常对局推荐**：
-     - 追求极速与高性价比：**`N = 16`（掼蛋）** / **`N = 48`（斗地主）** / **`N = 32`（八十分）**，响应在百毫秒以内且已进入第一梯队胜率区间。
-     - 追求最强残局与压迫感：**`N = 96 ~ 120`**，对外部强引擎和复杂收官阶段表现最稳。
-   - **局限说明**：上述胜率为针对选定开源引擎与内置牌桌的受控换边实验成绩，尚不能直接等同于人类职业段位。
+> 数据源：[bashifen-roundrobin.json](../benchmarks/bashifen-roundrobin.json) · 覆盖 12 个开源项目 · 跨越 **298 Elo**（`1339 → 1637`，胜率 `28.41% → 68.61%`），形成 **三大独立深度强化学习网络家族**（`80fen NN-RL3`、`Shengji-Bot L6 GM`、`DragonKyro Seat-MLP v4`）领衔的完整 24 档实力阶梯。
+
+![八十分 24×24 两两循环赛矩阵与实力阶梯](../benchmarks/bashifen-roundrobin.png)
+
+| 档位 | 名称（ID） | 开源仓库 | 协议 | 核心算法 | 权重体积 | 全量胜率 | Bradley-Terry Elo | 场均级差 | 均耗时 (ms/手) |
+| :-: | :--- | :--- | :-: | :--- | --: | --: | --: | --: | --: |
+| **T1** | PeterKuo 战术 (`bf-peterkuo-lv3`) | `peterkuo/tractor` | MIT | 基础主牌控场 + 副牌清门与保分启发式规则 | 0 KB | **28.41%** | 1339 | -0.56 | 0.13 |
+| **T2** | TractorBot 启发 (`bf-asimov-heubot`) | `Asimovzz/TractorBot` | MIT | Botzone TractorBot 领主压制与低成本跟牌基线 | 0 KB | **30.80%** | 1359 | -0.50 | 0.01 |
+| **T3** | OpenShengji 贪心 (`bf-openshengji-greedy`) | `jerryyyu/open-shengji` | MIT | 副牌大对/大 A 领出 + 顺手喂分与最小代价跟牌 | 0 KB | **30.83%** | 1359 | -0.48 | 0.03 |
+| **T4** | Shengji-Bot L1 (`bf-shengjibot-l1`) | `cosmaticdev/Shengji-Bot` | MIT | 预训练深度强化 MLP（L1 · 4.8 万局 · 86K 参数 INT8） | 96 KB | **31.64%** | 1366 | -0.50 | 0.17 |
+| **T5** | PeterKuo 推演 (`bf-peterkuo-lv6`) | `peterkuo/tractor` | MIT | 公开信息同随机源 CRN-PIMC 战术抽样与断门追踪 | 0 KB | **40.53%** | 1433 | -0.25 | 3.15 |
+| **T6** | Shengji-Bot L2 (`bf-shengjibot-l2`) | `cosmaticdev/Shengji-Bot` | MIT | 预训练深度强化 MLP（L2 分数感知 · 38.4 万局 INT8） | 187 KB | **42.15%** | 1445 | -0.22 | 0.29 |
+| **T7** | ShuangPWA 记牌 (`bf-shuang-master`) | `x13502239474-oss/shuang-shengji-pwa` | MIT | 公开记牌 + 未见高牌安全甩牌 + 造绝门扣底 | 0 KB | **44.43%** | 1461 | -0.13 | 0.06 |
+| **T8** | Kimi-K3 策略 (`bf-contest-kimi`) | `ChannonTian/80fen-contest` | Apache-2.0 | 联赛纯规则策略：断门追踪 + 护分与垫牌启发 | 0 KB | **44.92%** | 1465 | -0.13 | 0.06 |
+| **T9** | JDing 期望值 (`bf-jding-expert`) | `jding92/shengji-online` | MIT | 公开记牌知识库 + 断门毙牌风险与搭档控权期望 | 0 KB | **45.31%** | 1467 | -0.12 | 0.06 |
+| **T10** | Weipp7 超几何 (`bf-weipp-hypergeo`) | `Weipp7/ShengJi-room` | MIT | 超几何分布毙牌/甩牌概率推理 + 单 A/K 战术 | 0 KB | **46.83%** | 1478 | -0.08 | 0.10 |
+| **T11** | Opus-5 规划 (`bf-contest-opus5`) | `ChannonTian/80fen-contest` | Apache-2.0 | 多阶段出牌规划器 + 抠底防守评分体系 | 0 KB | **49.59%** | 1498 | +0.00 | 0.25 |
+| **T12** | GPT-6 Astra (`bf-contest-gpt6`) | `ChannonTian/80fen-contest` | Apache-2.0 | 公开信念推理 + 16 世界残局跟牌搜索 | 0 KB | **49.69%** | 1498 | -0.02 | 1.08 |
+| **T13** | Shengji-Bot L3 (`bf-shengjibot-l3`) | `cosmaticdev/Shengji-Bot` | MIT | 预训练深度强化 MLP（L3 断门+底牌记忆 · 240 万局 INT8） | 540 KB | **51.45%** | 1511 | +0.01 | 1.00 |
+| **T14** | 80fen v0.7.0 (`bf-80fen-v070`) | `ChannonTian/80fen` | Apache-2.0 | 手写战术评估 + 蒙特卡洛残局推演 | 0 KB | **53.08%** | 1522 | +0.07 | 4.67 |
+| **T15** | Maohuajie 冠军权 (`bf-maohuajie-champ`) | `maohuajie1114/shengji` | MIT | 62 维课程自对弈训练冠军权重 + 护赢追踪器 | 0 KB | **56.37%** | 1546 | +0.15 | 0.07 |
+| **T16** | Shengji-Bot L4 (`bf-shengjibot-l4`) | `cosmaticdev/Shengji-Bot` | MIT | 预训练深度强化 MLP（L4 全记牌 · 1520 万局 INT8） | 709 KB | **56.43%** | 1546 | +0.15 | 1.09 |
+| **T17** | Zai-GLM 搜索 (`bf-contest-zaiglm`) | `ChannonTian/80fen-contest` | Apache-2.0 | 软断门加权世界抽样 + 末两墩精确 Alpha-Beta | 0 KB | **57.19%** | 1551 | +0.17 | 12.14 |
+| **T18** | Shengji-Bot L5 (`bf-shengjibot-l5`) | `cosmaticdev/Shengji-Bot` | MIT | 预训练深度强化 MLP（L5 精炼记牌 · 910 万局 INT8） | 709 KB | **57.74%** | 1555 | +0.19 | 1.07 |
+| **T19** | Tony PIMC (`bf-tony-pimc`) | `Tony6838/games` | MIT | 自对弈调优 10 世界 × 4 墩 PIMC 推演 + 毙牌追踪 | 0 KB | **58.22%** | 1559 | +0.23 | 24.25 |
+| **T20** | 80fen v0.7.67 (`bf-80fen-v0767`) | `ChannonTian/80fen` | Apache-2.0 | 旗舰手写引擎：概率信念模型 + 甩牌胜率 + 收官搜索 | 0 KB | **59.27%** | 1566 | +0.25 | 18.29 |
+| **T21** | **DragonKyro 席位网** (`bf-dragonkyro-rl`) | `DragonKyro/tractor` | MIT | 预训练 v4 共享席位编码 Seat-MLP 深度强化网络 (INT8) | 1.35 MB | **62.47%** | 1590 | +0.33 | 7.25 |
+| **T22** | **Shengji-Bot L6 宗师** (`bf-shengjibot-l6`) | `cosmaticdev/Shengji-Bot` | MIT | 预训练全记忆深度强化宗师网络（8720 万局 · 402 万参数） | 2.81 MB | **65.43%** | 1612 | +0.41 | 5.89 |
+| **T23** | **80fen RL3 + 读牌** (`bf-80fen-nn-rl3-eg`) | `ChannonTian/80fen` | Apache-2.0 | 330 万局深度强化策略网 + 神经读牌信念收官搜索 (Q8G64) | 4.97 MB | **68.59%** | **1637** | **+0.52** | 36.44 |
+| **T24** | **80fen RL3 网络** (`bf-80fen-nn-rl3`) | `ChannonTian/80fen` | Apache-2.0 | 330 万局自对弈深度强化（出牌+亮主+扣底三网络，Q8G64） | 3.95 MB | **68.61%** | **1637** | +0.51 | 2.87 |
+
+**核心观察**：
+- **六阶信息分层神经网络呈现教科书级单调增长**：`cosmaticdev/Shengji-Bot` 从仅看当前墩的 `L1 (31.64%)` → 加入分数的 `L2 (42.15%)` → 加入断门与底牌的 `L3 (51.45%)` → 加入全量未见记牌的 `L4 (56.43%)` → 收益精炼 `L5 (57.74%)` → 8720 万局全历史出牌记忆的 `L6 (65.43%, Elo 1612)`，六阶无一倒挂，直观验证了不完全信息博弈中「记忆与特征完备度」对胜率的决定性作用。
+- **三大独立深度强化体系占据前四强**：`80fen NN-RL3` 系列（1637 Elo，其中带神经读牌收官的 `T23` 在直接交锋中以 **54.06% – 45.94%** 战胜纯网络 `T24` 且场均级差最高 `+0.52`，而 `T24` 仅耗时 `2.87 ms/手`）、`Shengji-Bot L6`（1612 Elo，对旗舰手写 `v0.7.67` 高达 **63.13% – 36.88%**）与 `DragonKyro Seat-MLP`（1590 Elo，对 `v0.7.67` 达 **51.56%**），全面压制所有纯手写规则与多世界搜索引擎。
+- **零权重轻骑兵亮点**：`T15 Maohuajie 冠军权` 凭借 62 个课程自对弈训练权重，仅需 **0.07 ms/手** 就拿到 **56.37%（1546 Elo）**，越级击败了 `80fen v0.7.0`、`GPT-6` 与 `Opus-5`。
 
 ---
 
-## 七、复现命令
+## 六、复现与验证命令
 
-```sh
-# 1. 复跑全部 12,672 局稠密深度对局 + 72 个穷举残局（自动调用可用多核）
-BENCH_LALALA=/path/to/DanLM/baselines/1st-lalala \
-BENCH_SHANGHAI=/path/to/WangAnXin-poker \
-BENCH_TRACTOR_NET=/path/to/80fen \
-BENCH_OUTPUT_DIR=benchmarks npm run bench:ai
+```bash
+# 1. 类型检查 + 全量规则与 79 档严格零偷看自动化单测
+npx tsc --noEmit && npm test
 
-# 2. 重新绘制 benchmarks/strength.png 与 benchmarks/breakdown.png
-python3 scripts/ai/plot.py benchmarks
+# 2. 重新运行各玩法多核全量镜像循环赛
+npm run bench:roundrobin -- guandan  --deals=140 --workers=24 --chunk=10 --out=benchmarks/guandan-roundrobin.json
+npm run bench:roundrobin -- doudizhu --deals=180 --workers=30 --chunk=10 --out=benchmarks/doudizhu-roundrobin.json
+npm run bench:roundrobin -- bashifen --deals=160 --workers=30 --chunk=8  --out=benchmarks/bashifen-roundrobin.json
 
-# 3. 运行 93 项单元与观测回归测试 + 端到端浏览器实战牌谱校验
-npm test && npm run build && npm run verify:browser
+# 3. 根据全量循环赛 JSON 重新绘制全部 4 张高清统计图
+python3 scripts/ai/plot.py
+
+# 4. 生产构建 + 无头 Chromium 三玩法完整对局与牌谱复核
+npm run build && npm run verify:browser
 ```
+
+所有 51 个第三方开源引擎与量化权重的许可证清单均归档于 [THIRD_PARTY_LICENSES.txt](../public/models/THIRD_PARTY_LICENSES.txt) 及各引擎对应 `third-party/*/LICENSE` 文件中。

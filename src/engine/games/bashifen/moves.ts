@@ -1,6 +1,5 @@
 import { Card, Rank, Suit } from '../../core/types';
 import { GameMove } from '../../core/registry';
-import { buryPreference } from './ai/bury';
 import { BashifenState, EffectiveSuit } from './types';
 import {
   analyzeBashifenPlay,
@@ -24,18 +23,12 @@ export function generateBashifenMoves(state: BashifenState, seat: number, expand
     const hand = state.hands[seat];
     if (hand.length <= 8) return [];
     const candidates = generateSmartBuryCandidates(hand, state.currentLevel, state.trumpSuit);
-    const moves: GameMove[] = candidates.map((cards, index) => ({
-      type: 'bury', seat, cards,
+    return candidates.map((cards, index) => ({
+      type: 'bury',
+      seat,
+      cards,
       label: index === 0 ? '稳健扣底（8张）' : `扣底方案 ${index + 1}`,
     }));
-    const preference = buryPreference(hand, state.currentLevel, state.trumpSuit);
-    const suggested = hand.slice().sort((a, b) => preference(b) - preference(a)).slice(0, 8);
-    const faces = (cards: Card[]) => cards.map(exactCardKey).sort().join(',');
-    const signature = faces(suggested);
-    if (!candidates.some(cards => faces(cards) === signature)) {
-      moves.push({ type: 'bury', seat, cards: suggested, label: '牌谱扣底（8张）' });
-    }
-    return moves;
   }
 
   if (state.phase !== 'playing' || state.currentTurnSeat !== seat) return [];

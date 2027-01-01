@@ -1,33 +1,46 @@
-import { getGamePlugin, type AnyGameState } from '../engine';
-import { evaluateRootShard, type ShardWorkResult, type ShardWorkSpec } from '../engine/ai/solver';
+import type { AnyGameState } from '../engine';
+import { preloadGameTier, solveWithGameTier, type TierSolveResult } from '../engine/ai/roster';
 import type { GameId } from '../engine/core/types';
-import { setTractorWeights } from '../engine/games/bashifen/ai/networkWeights.browser';
 
-export interface AIWorkerRequest {
-  requestId: number;
-  gameId: GameId;
-  state: AnyGameState;
-  seat: number;
-  deadline: number;
-  spec: ShardWorkSpec;
-  tractorModel?: Parameters<typeof setTractorWeights>[0];
-}
+export type AIWorkerRequest =
+  | {
+      type: 'solve';
+      requestId: number;
+      gameId: GameId;
+      aiTierId: string;
+      state: AnyGameState;
+      seat: number;
+    }
+  | {
+      type: 'preload';
+      requestId: number;
+      gameId: GameId;
+      aiTierId: string;
+    };
 
 export type AIWorkerResponse =
-  | { requestId: number; shardResult: ShardWorkResult }
+  | { requestId: number; result: TierSolveResult }
+  | { requestId: number; preloaded: true }
   | { requestId: number; error: string };
 
-self.onmessage = (event: MessageEvent<AIWorkerRequest>) => {
-  const { requestId, gameId, state, seat, deadline, spec, tractorModel } = event.data;
-  let response: AIWorkerResponse;
+self.onmessage = async (event: MessageEvent<AIWorkerRequest>) => {
+  const req = event.data;
   try {
-    if (tractorModel) setTractorWeights(tractorModel);
-    const shardResult = evaluateRootShard(getGamePlugin(gameId), state, seat, {
-      ...spec, timeBudgetMs: Math.max(1, deadline - Date.now()),
-    });
-    response = { requestId, shardResult };
+    if (req.type === 'preload') {
+      await preloadGameTier(req.gameId, req.aiTierId);
+      const resp: AIWorkerResponse = { requestId: req.requestId, preloaded: true };
+      self.postMessage(resp);
+      return;
+    }
+
+    const result = await solveWithGameTier(req.gameId, req.aiTierId, req.state, req.seat);
+    const resp: AIWorkerResponse = { requestId: req.requestId, result };
+    self.postMessage(resp);
   } catch (error) {
-    response = { requestId, error: error instanceof Error ? error.message : String(error) };
+    const resp: AIWorkerResponse = {
+      requestId: req.requestId,
+      error: error instanceof Error ? error.message : String(error),
+    };
+    self.postMessage(resp);
   }
-  self.postMessage(response);
 };

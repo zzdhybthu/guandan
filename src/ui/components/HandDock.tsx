@@ -1,15 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Card, HintConfig, VisionMode } from '../../engine/core/types';
+import { Card, GameId, HintConfig } from '../../engine/core/types';
+import { getAITierMeta, getDefaultHintTier, getGameAITiers } from '../../engine/ai/tierMeta';
 import { PlayingCard, PlayingCardBadges } from './PlayingCard';
+import { AITierSlider } from './AITierSlider';
 import { soundEngine } from '../../audio/soundEngine';
-import { getDepthTitle, VISION_LABELS } from '../characters';
 import { getStageRoot, useViewport } from '../useViewport';
 import {
   ArrowUpDown,
-  Brain,
   Check,
-  Eye,
   Keyboard,
   Layers,
   LayoutGrid,
@@ -36,6 +35,7 @@ export interface ComboOptionChip {
 }
 
 interface HandDockProps {
+  gameId: GameId;
   hand: Card[];
   slots: HandSlot[];
   onSlotsChange: (nextSlots: HandSlot[]) => void;
@@ -101,6 +101,7 @@ interface InternalDrag {
 }
 
 export const HandDock: React.FC<HandDockProps> = ({
+  gameId,
   hand,
   slots,
   onSlotsChange,
@@ -127,7 +128,7 @@ export const HandDock: React.FC<HandDockProps> = ({
   onPass,
   onHint,
   hintLoading = false,
-  hintConfig = { depthN: 8, vision: 'none' },
+  hintConfig,
   hintSuggestion = null,
   onUpdateHintConfig,
   onSortByRank,
@@ -852,7 +853,12 @@ export const HandDock: React.FC<HandDockProps> = ({
               </button>
             )}
 
-            {/* N-Step AI Hint Split Button + Strength Popover */}
+            {/* Tier AI Hint Split Button + Strength Popover */}
+            {(() => {
+              const hintTiers = getGameAITiers(gameId);
+              const resolvedHint = hintConfig ?? { aiTierId: getDefaultHintTier(gameId) };
+              const hintMeta = getAITierMeta(gameId, resolvedHint.aiTierId);
+              return (
             <div ref={hintPopoverRef} className="relative flex items-center shrink-0">
               <button
                 type="button"
@@ -867,23 +873,23 @@ export const HandDock: React.FC<HandDockProps> = ({
                 ) : (
                   <Lightbulb className="w-3.5 h-3.5 md:w-4 md:h-4 text-amber-300" />
                 )}
-                {hintLoading ? '推演中…' : '提示'}
+                {hintLoading ? '思考中…' : '提示'}
                 <span className="hidden lg:inline">{hintLoading ? '' : ' (T)'}</span>
               </button>
               <button
                 type="button"
-                aria-label="调整提示推演强度"
-                title={`提示推演强度：N=${hintConfig.depthN} 步 · ${VISION_LABELS[hintConfig.vision].short}`}
+                aria-label="调整提示 AI 档位"
+                title={`提示 AI：T${hintMeta.rank} ${hintMeta.name}（胜率 ${hintMeta.winRate.toFixed(2)}）`}
                 onClick={() => setHintSettingsOpen((v) => !v)}
                 className={`flex items-center gap-1 ${
                   vp.isCompactHeight ? 'px-1.5 py-1 text-[10px]' : 'px-2 md:px-2.5 py-1.5 text-[11px] md:text-xs'
-                } rounded-r-xl border font-black shadow-lg transition cursor-pointer whitespace-nowrap ${
+                } rounded-r-xl border font-black font-mono shadow-lg transition cursor-pointer whitespace-nowrap ${
                   hintSettingsOpen
                     ? 'bg-amber-400/28 border-amber-300 text-amber-100'
                     : 'bg-indigo-950/90 hover:bg-indigo-800/90 border-indigo-300/40 text-amber-200/90'
                 }`}
               >
-                <span>N={hintConfig.depthN}</span>
+                <span>T{hintMeta.rank}</span>
                 <SlidersHorizontal className="w-3 h-3" />
               </button>
 
@@ -894,79 +900,28 @@ export const HandDock: React.FC<HandDockProps> = ({
                     onClick={(e) => e.stopPropagation()}
                     className={`${
                       vp.width >= 1024
-                        ? 'absolute left-1/2 -translate-x-1/2 bottom-full mb-2.5 z-[80] w-[336px] max-h-[80vh]'
-                        : 'relative z-[96] w-[min(324px,calc(100%-24px))] max-h-[90%]'
+                        ? 'absolute left-1/2 -translate-x-1/2 bottom-full mb-2.5 z-[80] w-[356px] max-h-[80vh]'
+                        : 'relative z-[96] w-[min(340px,calc(100%-24px))] max-h-[90%]'
                     } overflow-y-auto rounded-2xl salon-glass border-amber-300/55 p-3.5 md:p-4 shadow-2xl space-y-2.5 text-left`}
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="flex items-center gap-1.5 font-bold text-amber-100 whitespace-nowrap">
-                        <Brain className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                        提示推演强度
-                      </span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="font-black text-amber-300 whitespace-nowrap">
-                          N={hintConfig.depthN}步 · {getDepthTitle(hintConfig.depthN)}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label="关闭提示推演强度"
-                          onClick={() => setHintSettingsOpen(false)}
-                          className="p-1 rounded-lg bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      <span className="font-bold text-amber-100 whitespace-nowrap">提示 AI 档位选择</span>
+                      <button
+                        type="button"
+                        aria-label="关闭提示 AI 档位"
+                        onClick={() => setHintSettingsOpen(false)}
+                        className="p-1 rounded-lg bg-white/8 hover:bg-white/15 border border-white/15 text-slate-200 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
                     </div>
 
-                    <input
-                      type="range"
-                      min={1}
-                      max={120}
-                      step={1}
-                      value={hintConfig.depthN}
-                      onChange={(e) => onUpdateHintConfig({ depthN: Number(e.target.value) })}
-                      className="w-full accent-amber-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
+                    <AITierSlider
+                      tiers={hintTiers}
+                      value={hintMeta.id}
+                      onChange={(aiTierId) => onUpdateHintConfig({ aiTierId })}
+                      label="提示引擎"
                     />
-
-                    <div className="grid grid-cols-6 gap-1 text-[10px]">
-                      {[4, 8, 16, 32, 60, 120].map((presetN) => (
-                        <button
-                          key={presetN}
-                          type="button"
-                          onClick={() => onUpdateHintConfig({ depthN: presetN })}
-                          className={`py-1 rounded-lg border transition cursor-pointer whitespace-nowrap ${
-                            hintConfig.depthN === presetN
-                              ? 'bg-amber-400/25 border-amber-300 text-amber-100 font-bold'
-                              : 'bg-slate-900/70 border-white/10 text-slate-400 hover:text-white'
-                          }`}
-                        >
-                          {presetN}步
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="space-y-1.5 pt-2 border-t border-white/10">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-200">
-                        <Eye className="w-3 h-3 text-sky-300" />
-                        提示视野
-                      </div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(['none', 'teammate', 'all'] as VisionMode[]).map((vm) => (
-                          <button
-                            key={vm}
-                            type="button"
-                            onClick={() => onUpdateHintConfig({ vision: vm })}
-                            className={`py-1.5 rounded-xl text-[11px] font-bold border transition cursor-pointer whitespace-nowrap ${
-                              hintConfig.vision === vm
-                                ? 'bg-amber-400/28 border-amber-300 text-amber-100'
-                                : 'bg-slate-900/70 border-white/10 text-slate-400 hover:text-white'
-                            }`}
-                          >
-                            {VISION_LABELS[vm].short}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
 
                     {vp.width < 1024 && (
                       <button
@@ -995,6 +950,8 @@ export const HandDock: React.FC<HandDockProps> = ({
                     );
               })()}
             </div>
+              );
+            })()}
 
             {hintSuggestion && (
               <div className={`${vp.isCompactHeight ? 'px-2 py-0.5 text-[10px]' : 'px-3 py-1 text-xs'} rounded-full bg-indigo-950/85 border border-indigo-300/40 text-amber-200 font-bold shadow whitespace-nowrap`}>

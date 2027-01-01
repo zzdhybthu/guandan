@@ -1,10 +1,12 @@
 import React from 'react';
-import { AISeatConfig, PlayerMeta, VisionMode } from '../../engine/core/types';
-import { CHARACTERS, VISION_LABELS } from '../characters';
+import { AISeatConfig, GameId, PlayerMeta } from '../../engine/core/types';
+import { getAITierMeta } from '../../engine/ai/tierMeta';
+import { CHARACTERS } from '../characters';
 import { CardBack } from './CardBack';
-import { Brain, Crown, Eye, Shield, SlidersHorizontal } from 'lucide-react';
+import { Brain, Crown, Shield, SlidersHorizontal } from 'lucide-react';
 
 interface SeatPanelProps {
+  gameId: GameId;
   player: PlayerMeta;
   cardCount: number;
   isActiveTurn: boolean;
@@ -25,6 +27,7 @@ const ROLE_TONES: Record<NonNullable<SeatPanelProps['roleTone']>, string> = {
 };
 
 export const SeatPanel: React.FC<SeatPanelProps> = ({
+  gameId,
   player,
   cardCount,
   isActiveTurn,
@@ -38,7 +41,7 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
 }) => {
   const char = CHARACTERS[player.characterId];
   const ai = player.aiConfig as AISeatConfig | undefined;
-  const visionInfo = ai ? VISION_LABELS[ai.vision as VisionMode] : null;
+  const tierMeta = ai ? getAITierMeta(gameId, ai.aiTierId) : null;
   const fanCards = Math.min(5, Math.max(0, Math.ceil(cardCount / 5)));
 
   const isHorizontal = layout === 'top';
@@ -93,15 +96,15 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
             <span className="font-serif-jp font-bold text-[10px] text-amber-50 truncate max-w-[66px]">
               {player.name}
             </span>
-            {ai && (
+            {tierMeta && (
               <button
                 type="button"
                 onClick={() => onEditAI?.(player.seat)}
-                title="点击可实时调整此 AI 的推演步数 N 与视野"
-                className="flex items-center gap-0.5 text-[9px] font-black text-amber-200 hover:text-amber-100 cursor-pointer whitespace-nowrap"
+                title={`点击实时调整此席位 AI 档位（当前 T${tierMeta.rank} ${tierMeta.name} · 胜率 ${tierMeta.winRate.toFixed(2)}）`}
+                className="flex items-center gap-0.5 text-[9px] font-black font-mono text-amber-200 hover:text-amber-100 cursor-pointer whitespace-nowrap"
               >
                 <Brain className="w-2.5 h-2.5 text-amber-300 shrink-0" />
-                N={ai.depthN}
+                T{tierMeta.rank}·{tierMeta.winRate.toFixed(2)}
                 {isThinking && <span className="text-amber-300 animate-pulse ml-0.5">…</span>}
               </button>
             )}
@@ -181,7 +184,6 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
             />
           </div>
 
-          {/* Role Crown / Badge on portrait corner */}
           {roleTag && (
             <div
               className={`absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-[1px] rounded-full border text-[10px] font-black whitespace-nowrap shadow ${ROLE_TONES[roleTone]}`}
@@ -203,7 +205,7 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
           )}
         </div>
 
-        {/* Name, AI Depth N + Vision Pill, Thinking Status */}
+        {/* Name, AI Tier Pill, Thinking Status */}
         <div className={`flex flex-col ${isHorizontal ? 'items-start' : 'items-center text-center'} min-w-0`}>
           <div className="flex items-center gap-1 md:gap-1.5">
             <span className="font-serif-jp font-bold text-[11px] md:text-sm text-amber-50 truncate max-w-[68px] md:max-w-none">
@@ -212,19 +214,20 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
             <span className="text-[10px] text-amber-200/60 hidden md:inline">{char.title}</span>
           </div>
 
-          {ai && visionInfo && (
+          {tierMeta && (
             <button
               type="button"
               onClick={() => onEditAI?.(player.seat)}
-              title="点击可实时调整此 AI 的推演步数 N 与视野"
-              className="mt-0.5 md:mt-1 flex items-center gap-0.5 md:gap-1 px-1.5 md:px-2 py-0.5 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-amber-300/30 hover:border-amber-300/65 transition cursor-pointer group whitespace-nowrap shrink-0"
+              title={`点击实时调整此 AI 档位（当前 T${tierMeta.rank} ${tierMeta.name} · 实测胜率 ${tierMeta.winRate.toFixed(2)}）`}
+              className="mt-0.5 md:mt-1 flex items-center gap-0.5 md:gap-1 px-1.5 md:px-2 py-0.5 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-amber-300/30 hover:border-amber-300/65 transition cursor-pointer group whitespace-nowrap shrink-0 max-w-full"
             >
               <Brain className="w-2.5 h-2.5 md:w-3 md:h-3 text-amber-300 shrink-0" />
-              <span className="text-[9px] md:text-[10px] font-black text-amber-200 whitespace-nowrap">N={ai.depthN}</span>
+              <span className="text-[9px] md:text-[10px] font-black font-mono text-amber-200 whitespace-nowrap">
+                T{tierMeta.rank}·{tierMeta.winRate.toFixed(2)}
+              </span>
               <span className="hidden md:inline text-white/25">·</span>
-              <span className={`hidden md:inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-[1px] rounded whitespace-nowrap ${visionInfo.badgeClass}`}>
-                <Eye className="w-2.5 h-2.5 shrink-0" />
-                {visionInfo.short}
+              <span className="hidden md:inline text-[10px] font-semibold text-sky-200/90 truncate max-w-[74px]">
+                {tierMeta.name}
               </span>
               <SlidersHorizontal className="hidden md:inline w-2.5 h-2.5 text-slate-400 group-hover:text-amber-300 ml-0.5 shrink-0" />
             </button>
@@ -232,7 +235,7 @@ export const SeatPanel: React.FC<SeatPanelProps> = ({
 
           {isThinking && (
             <div className="mt-0.5 md:mt-1 text-[9px] md:text-[10px] text-amber-300 font-semibold tracking-wider animate-pulse">
-              <span className="hidden md:inline">推演 {ai?.depthN ?? 2} 步最优解中…</span>
+              <span className="hidden md:inline">{tierMeta?.name ?? 'AI'} 思考中…</span>
               <span className="md:hidden">思考中…</span>
             </div>
           )}
